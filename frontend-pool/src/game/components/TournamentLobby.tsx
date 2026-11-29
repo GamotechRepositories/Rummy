@@ -32,16 +32,43 @@ interface PublicTournament {
   myRank?: number | null;
   myPrizeRs?: number;
   assignedTableId?: string | null;
+  waitingForNextRound?: boolean;
+  awaitingNextRoundSchedule?: boolean;
+  pendingRoundNumber?: number;
+  nextRoundScheduledAt?: string;
+  eligibleForNextRound?: boolean;
+  eliminated?: boolean;
+  currentRoundNumber?: number;
+  finishedTables?: number;
+  totalTablesInRound?: number;
+  isRoundTableWinner?: boolean;
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
-function CountdownTimer({ startsAt }: { startsAt: string }) {
+function CountdownTimer({ startsAt, onZero }: { startsAt: string; onZero?: () => void }) {
   const [text, setText] = useState('');
+  const firedRef = useRef(false);
+  const onZeroRef = useRef(onZero);
 
   useEffect(() => {
+    onZeroRef.current = onZero;
+  }, [onZero]);
+
+  useEffect(() => {
+    firedRef.current = false;
+    let followUpTimer: number | null = null;
+    let immediateTimer: number | null = null;
     const update = () => {
       const diff = new Date(startsAt).getTime() - Date.now();
-      if (diff <= 0) { setText('Starting…'); return; }
+      if (diff <= 0) {
+        setText('Starting…');
+        if (!firedRef.current) {
+          firedRef.current = true;
+          immediateTimer = window.setTimeout(() => onZeroRef.current?.(), 150);
+          followUpTimer = window.setTimeout(() => onZeroRef.current?.(), 1200);
+        }
+        return;
+      }
       const h = Math.floor(diff / 3600000);
       const m = Math.floor((diff % 3600000) / 60000);
       const s = Math.floor((diff % 60000) / 1000);
@@ -49,7 +76,11 @@ function CountdownTimer({ startsAt }: { startsAt: string }) {
     };
     update();
     const id = setInterval(update, 1000);
-    return () => clearInterval(id);
+    return () => {
+      clearInterval(id);
+      if (immediateTimer !== null) window.clearTimeout(immediateTimer);
+      if (followUpTimer !== null) window.clearTimeout(followUpTimer);
+    };
   }, [startsAt]);
 
   return <span>{text}</span>;
@@ -75,7 +106,7 @@ export const TournamentLobby: React.FC<{
   activeWaitingId,
   onSelectWaitingId,
 }) => {
-  const { displayName, setSession, setHasJoinedTable, connectionStatus, setWalletBalance } = useGameStore();
+  const { displayName, switchTableSession, setWalletBalance } = useGameStore();
   const [tournaments, setTournaments] = useState<PublicTournament[]>([]);
   const [loading, setLoading] = useState(true);
   const [registering, setRegistering] = useState<string | null>(null);
@@ -92,23 +123,23 @@ export const TournamentLobby: React.FC<{
     return () => clearInterval(id);
   }, []);
 
-  const notify = (msg: string, isErr = false) => {
+  const errorTimerRef = useRef<number | null>(null);
+  const notify = useCallback((msg: string, isErr = false) => {
+    if (errorTimerRef.current !== null) {
+      window.clearTimeout(errorTimerRef.current);
+      errorTimerRef.current = null;
+    }
     if (isErr) { setError(msg); }
-    setTimeout(() => { setError(null); }, 4000);
-  };
+    errorTimerRef.current = window.setTimeout(() => { setError(null); }, 7500);
+  }, []);
 
   const enterAssignedTable = useCallback((tableId: string) => {
     if (!playerId || enteredTableRef.current === tableId) return;
     enteredTableRef.current = tableId;
     soundEngine.play('deal');
-    setSession(tableId, playerId, displayName || playerId);
-    setHasJoinedTable(true);
-    if (connectionStatus === 'CONNECTED') {
-      socketClient.joinTable(0);
-    } else {
-      socketClient.connect();
-    }
-  }, [playerId, displayName, setSession, setHasJoinedTable, connectionStatus]);
+    switchTableSession(tableId);
+    socketClient.joinNextTournamentTable();
+  }, [playerId, switchTableSession]);
 
   const fetchTournaments = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -133,12 +164,24 @@ export const TournamentLobby: React.FC<{
         return;
       }
 
-      // Clear waiting state if tournament is no longer STARTING
+      // Preserve waiting screen during STARTING->RUNNING handoff until assignedTableId, elimination, round pause, or cancellation arrives
       if (activeWaitingId) {
-        const stillStarting = list.find(
-          (t) => t.tournamentId === activeWaitingId && t.status === 'STARTING' && t.isCheckedIn
-        );
-        if (!stillStarting) {
+        const waitingItem = list.find((t) => t.tournamentId === activeWaitingId);
+        if (!waitingItem) {
+          onSelectWaitingId(null);
+        } else if (waitingItem.status === 'CANCELLED') {
+          onSelectWaitingId(null);
+          notify(
+            waitingItem.cancelledReason || `Tournament "${waitingItem.title}" was cancelled.`,
+            true
+          );
+        } else if (
+          waitingItem.status === 'COMPLETED' ||
+          waitingItem.eliminated ||
+          waitingItem.waitingForNextRound ||
+          waitingItem.awaitingNextRoundSchedule ||
+          (waitingItem.status !== 'STARTING' && waitingItem.status !== 'RUNNING')
+        ) {
           onSelectWaitingId(null);
         }
       }
@@ -147,17 +190,32 @@ export const TournamentLobby: React.FC<{
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [playerId, enterAssignedTable, activeWaitingId, onSelectWaitingId]);
+  }, [playerId, enterAssignedTable, activeWaitingId, onSelectWaitingId, notify]);
+
+  const triggerUrgentRefresh = useCallback(() => {
+    void fetchTournaments(true);
+  }, [fetchTournaments]);
 
   useEffect(() => { fetchTournaments(); }, [fetchTournaments]);
 
-  // Poll every 4s while user has any active registration so auto-seating triggers immediately
+  // Adaptive polling without resetting interval on every response
+  const hasUrgentPoll = Boolean(
+    activeWaitingId ||
+      tournaments.some((t) => t.isRegistered && (t.status === 'STARTING' || t.status === 'RUNNING'))
+  );
+  const hasRegisteredPoll = tournaments.some(
+    (t) => t.isRegistered && ['REGISTERING', 'STARTING', 'RUNNING'].includes(t.status)
+  );
+  const hasLiveBrowserPoll = tournaments.some((t) => ['REGISTERING', 'STARTING'].includes(t.status));
+
   useEffect(() => {
-    const hasReg = tournaments.some((t) => t.isRegistered);
-    if (!hasReg) return;
-    const id = setInterval(() => fetchTournaments(true), 4000);
+    if (!hasUrgentPoll && !hasRegisteredPoll && !hasLiveBrowserPoll) return;
+    const intervalMs = hasUrgentPoll ? 1000 : hasRegisteredPoll ? 2000 : 4000;
+    const id = setInterval(() => {
+      void fetchTournaments(true);
+    }, intervalMs);
     return () => clearInterval(id);
-  }, [tournaments, fetchTournaments]);
+  }, [hasUrgentPoll, hasRegisteredPoll, hasLiveBrowserPoll, fetchTournaments]);
 
   const handleCheckIn = async (t: PublicTournament) => {
     if (!playerId) return;
@@ -258,10 +316,24 @@ export const TournamentLobby: React.FC<{
     }
   };
 
-  const liveTournaments = tournaments.filter((t) => ['REGISTERING', 'STARTING', 'RUNNING'].includes(t.status));
+  const liveTournaments = tournaments.filter(
+    (t) =>
+      ['REGISTERING', 'STARTING', 'RUNNING'].includes(t.status) ||
+      (t.status === 'CANCELLED' && (t.isRegistered || t.tournamentId === activeWaitingId))
+  );
 
   const waitingTournament = activeWaitingId
-    ? liveTournaments.find((t) => t.tournamentId === activeWaitingId && t.status === 'STARTING' && t.isCheckedIn)
+    ? liveTournaments.find(
+        (t) =>
+          t.tournamentId === activeWaitingId &&
+          t.isCheckedIn &&
+          (t.status === 'STARTING' ||
+            (t.status === 'RUNNING' &&
+              !t.assignedTableId &&
+              !t.waitingForNextRound &&
+              !t.awaitingNextRoundSchedule &&
+              !t.eliminated))
+      )
     : null;
 
   if (waitingTournament) {
@@ -290,14 +362,22 @@ export const TournamentLobby: React.FC<{
 
           <div className="trn-waiting-pulse-row">
             <span className="trn-pulse-dot" />
-            <span>You are checked in &amp; ready!</span>
+            <span>
+              {waitingTournament.status === 'RUNNING'
+                ? 'Seating players & starting match…'
+                : 'You are checked in & ready!'}
+            </span>
           </div>
 
           <div className="trn-waiting-timer-box">
-            <div className="trn-waiting-timer-label">MATCH STARTS IN</div>
+            <div className="trn-waiting-timer-label">
+              {waitingTournament.status === 'RUNNING' ? 'JOINING TABLE' : 'MATCH STARTS IN'}
+            </div>
             <div className="trn-waiting-timer-val">
-              {waitingTournament.checkInEndsAt ? (
-                <CountdownTimer startsAt={waitingTournament.checkInEndsAt} />
+              {waitingTournament.status === 'RUNNING' ? (
+                'Seating you now…'
+              ) : waitingTournament.checkInEndsAt ? (
+                <CountdownTimer startsAt={waitingTournament.checkInEndsAt} onZero={triggerUrgentRefresh} />
               ) : (
                 'Starting soon…'
               )}
@@ -401,7 +481,13 @@ export const TournamentLobby: React.FC<{
             <div className="stake-emblem trn-emblem">
               <div className="stake-ribbon trn-ribbon">
                 <h2>{t.title.toUpperCase()}</h2>
-                <p>DEALS RUMMY · 3 DEALS · 6 PLAYERS</p>
+                <p>
+                  {(t.variant || '').toUpperCase() === 'POINTS_13'
+                    ? 'POINT RUMMY · 1 DEAL · 6 PLAYERS'
+                    : (t.variant || '').toUpperCase() === 'DEALS_2'
+                      ? 'DEALS RUMMY · 2 DEALS · 6 PLAYERS'
+                      : 'DEALS RUMMY · 3 DEALS · 6 PLAYERS'}
+                </p>
               </div>
             </div>
 
@@ -412,6 +498,12 @@ export const TournamentLobby: React.FC<{
               {isCompleted && !(t.myPrizeRs ?? 0) && <span className="trn-badge trn-badge-upcoming">{t.isCheckedIn ? 'PLAYED · LOST' : 'MISSED CHECK-IN'}</span>}
               {isCancelled && <span className="trn-badge trn-badge-live">❌ CANCELLED</span>}
               {isStarting && <span className="trn-badge trn-badge-live">⏳ CHECK-IN OPEN</span>}
+              {isRunning && t.isRegistered && t.awaitingNextRoundSchedule && t.eligibleForNextRound && (
+                <span className="trn-badge trn-badge-gtd">✅ ELIGIBLE · ROUND {t.pendingRoundNumber ?? (t.currentRoundNumber ?? 1) + 1}</span>
+              )}
+              {isRunning && t.isRegistered && t.eliminated && (
+                <span className="trn-badge trn-badge-upcoming">ELIMINATED</span>
+              )}
               {isRunning && <span className="trn-badge trn-badge-live">🔴 LIVE NOW</span>}
             </div>
 
@@ -430,17 +522,37 @@ export const TournamentLobby: React.FC<{
               <div className="trn-stat">
                 <span className="trn-stat-label">
                   <Clock size={11} style={{ marginRight: 3 }} />
-                  {isCompleted ? 'Result' : isCancelled ? 'Status' : isStarting && t.checkInEndsAt ? 'Lobby Closes' : t.isRegistered ? 'Starts In' : 'Reg. Closes'}
+                  {isCompleted
+                    ? 'Result'
+                    : isCancelled
+                      ? 'Status'
+                      : isStarting && t.checkInEndsAt
+                        ? 'Lobby Closes'
+                        : isRunning && t.isRegistered && t.awaitingNextRoundSchedule && t.eligibleForNextRound
+                          ? 'Next Round'
+                          : isRunning && t.isRegistered && t.eliminated
+                            ? 'Your Result'
+                            : isRunning
+                              ? 'Live Round'
+                              : t.isRegistered
+                                ? 'Starts In'
+                                : 'Reg. Closes'}
                 </span>
-                <span className="trn-stat-val trn-countdown" style={{ color: isCancelled || (isCompleted && !(t.myPrizeRs ?? 0)) || (!t.isRegistered && !isStarting && isRegClosed) ? '#fda4af' : isCompleted && (t.myPrizeRs ?? 0) > 0 ? '#6ee7b7' : undefined }}>
+                <span className="trn-stat-val trn-countdown" style={{ color: isCancelled || (isCompleted && !(t.myPrizeRs ?? 0)) || (isRunning && t.isRegistered && t.eliminated) || (!t.isRegistered && !isStarting && !isRunning && isRegClosed) ? '#fda4af' : (isCompleted && (t.myPrizeRs ?? 0) > 0) || (isRunning && t.isRegistered && t.awaitingNextRoundSchedule && t.eligibleForNextRound) ? '#6ee7b7' : undefined }}>
                   {isCompleted ? (
                     (t.myPrizeRs ?? 0) > 0 ? `Won #${t.myRank ?? 1}` : t.isCheckedIn ? `Rank #${t.myRank ?? '-'}` : 'No-Show'
                   ) : isCancelled ? (
                     'Cancelled'
                   ) : isStarting && t.checkInEndsAt ? (
-                    <CountdownTimer startsAt={t.checkInEndsAt} />
+                    <CountdownTimer startsAt={t.checkInEndsAt} onZero={triggerUrgentRefresh} />
+                  ) : isRunning && t.isRegistered && t.awaitingNextRoundSchedule && t.eligibleForNextRound ? (
+                    t.nextRoundScheduledAt ? <CountdownTimer startsAt={t.nextRoundScheduledAt} onZero={triggerUrgentRefresh} /> : 'TBA'
+                  ) : isRunning && t.isRegistered && t.eliminated ? (
+                    'Lost'
+                  ) : isRunning ? (
+                    `Round ${t.currentRoundNumber ?? 1}`
                   ) : t.isRegistered ? (
-                    <CountdownTimer startsAt={t.startsAt} />
+                    <CountdownTimer startsAt={t.startsAt} onZero={triggerUrgentRefresh} />
                   ) : isRegClosed ? (
                     'Closed'
                   ) : t.registrationEndsAt ? (
@@ -485,12 +597,15 @@ export const TournamentLobby: React.FC<{
                 {(t.myPrizeRs ?? 0) > 0
                   ? `🏆 You Won! Rank #${t.myRank ?? 1} · +₹${Math.round(t.myPrizeRs ?? 0).toLocaleString()} credited`
                   : t.isCheckedIn
-                  ? `You played · Lost (Rank #${t.myRank ?? '-'})`
+                  ? `You lose — better luck next tournament (Rank #${t.myRank ?? '-'})`
                   : 'You registered but missed check-in'}
               </div>
             ) : isCancelled ? (
               <div className="trn-cancelled-box">
                 <div className="trn-cancelled-title">❌ Tournament Cancelled</div>
+                {t.cancelledReason && (
+                  <div className="trn-cancelled-refund">{t.cancelledReason}</div>
+                )}
                 {t.isRegistered && t.entryFeeRs > 0 && (
                   <div className="trn-cancelled-refund">
                     ↩️ Your ₹{t.entryFeeRs} entry fee has been refunded to your wallet.
@@ -518,6 +633,27 @@ export const TournamentLobby: React.FC<{
               <div className="trn-missed-checkin">
                 ⏰ You are late! Check-in closed — you cannot join now.
               </div>
+            ) : isRunning && t.isRegistered && t.awaitingNextRoundSchedule && t.eligibleForNextRound ? (
+              <div className="trn-already-registered" style={{ color: t.nextRoundScheduledAt ? '#6ee7b7' : '#fef08a' }}>
+                {t.nextRoundScheduledAt ? <CheckCircle size={15} /> : <Clock size={14} />}
+                <span>
+                  {t.nextRoundScheduledAt
+                    ? `Eligible for Round ${t.pendingRoundNumber ?? (t.currentRoundNumber ?? 1) + 1}! Next round will start at ${fmtShortDate(t.nextRoundScheduledAt)}`
+                    : `Eligible for Round ${t.pendingRoundNumber ?? (t.currentRoundNumber ?? 1) + 1}! Notification will arrive when Admin schedules it.`}
+                </span>
+              </div>
+            ) : isRunning && t.isRegistered && t.eliminated ? (
+              <div className="trn-missed-checkin">
+                You lose — better luck next tournament.
+              </div>
+            ) : isRunning && t.isRegistered && t.waitingForNextRound ? (
+              <div className="trn-already-registered">
+                <RefreshCw size={14} className="spin" />
+                <span>
+                  {t.isRoundTableWinner ? 'Table Won! ' : `Round ${t.currentRoundNumber ?? 1} Done · `}
+                  Waiting for other tables ({t.finishedTables ?? 1}/{t.totalTablesInRound ?? 1}) to finish
+                </span>
+              </div>
             ) : t.isRegistered ? (
               <div className="trn-already-registered">
                 <CheckCircle size={15} />
@@ -540,9 +676,11 @@ export const TournamentLobby: React.FC<{
               </button>
             )}
 
-            {/* Start time */}
+            {/* Start / Next round time */}
             <div className="trn-starttime">
-              Starts: {fmtDate(t.startsAt)}
+              {isRunning && t.isRegistered && t.awaitingNextRoundSchedule && t.eligibleForNextRound
+                ? (t.nextRoundScheduledAt ? `Next Round: ${fmtDate(t.nextRoundScheduledAt)}` : 'Next Round: Waiting for Admin schedule')
+                : `Starts: ${fmtDate(t.startsAt)}`}
             </div>
           </div>
         );

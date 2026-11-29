@@ -41,10 +41,11 @@ public class TableManager {
     private final com.rummy.gameservice.session.PlayerSessionService sessionService;
     private final com.rummy.gameservice.wallet.WalletService walletService;
     private final TableRoutingRegistry routingRegistry;
-    private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(Math.max(4, Runtime.getRuntime().availableProcessors() * 2));
+    private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(Math.max(8, Runtime.getRuntime().availableProcessors() * 2));
     private final Map<String, TableActor> tables = new ConcurrentHashMap<>();
     private StakeEscrowService escrows;
     private SettlementService settlements;
+    private volatile java.util.function.Consumer<String> tournamentTableFinishedListener;
 
     private final int maxTables;
     private final Duration finishedGrace;
@@ -57,7 +58,7 @@ public class TableManager {
                         @Autowired(required = false) @Lazy com.rummy.gameservice.session.PlayerSessionService sessionService,
                         @Autowired(required = false) com.rummy.gameservice.wallet.WalletService walletService,
                         @Autowired(required = false) TableRoutingRegistry routingRegistry,
-                        @Value("${rummy.tables.max-per-node:20000}") int maxTables,
+                        @Value("${rummy.tables.max-per-node:100000}") int maxTables,
                         @Value("${rummy.tables.finished-grace-seconds:180}") long finishedGraceSeconds,
                         @Value("${rummy.tables.abandoned-after-seconds:600}") long abandonedAfterSeconds) {
         this.objectMapper = Objects.requireNonNull(objectMapper);
@@ -101,8 +102,16 @@ public class TableManager {
                     persistenceService, eventProducer, sessionService, walletService);
             actor.setEscrows(escrows);
             actor.setSettlements(settlements);
+            actor.setTournamentTableFinishedListener(tournamentTableFinishedListener);
             return actor;
         });
+    }
+
+    public void setTournamentTableFinishedListener(java.util.function.Consumer<String> listener) {
+        this.tournamentTableFinishedListener = listener;
+        for (TableActor actor : tables.values()) {
+            actor.setTournamentTableFinishedListener(listener);
+        }
     }
 
     @Autowired(required = false)
@@ -130,6 +139,7 @@ public class TableManager {
                 persistenceService, eventProducer, sessionService, walletService);
         actor.setEscrows(escrows);
         actor.setSettlements(settlements);
+        actor.setTournamentTableFinishedListener(tournamentTableFinishedListener);
         actor.applySnapshot(snapshot);
         TableActor existing = tables.putIfAbsent(snapshot.tableId(), actor);
         if (existing != null) {

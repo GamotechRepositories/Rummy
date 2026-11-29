@@ -13,6 +13,7 @@ import {
   updateTournament,
   publishTournament,
   cancelTournament,
+  scheduleNextRound,
   getTournamentRegistrations,
   registerPlayer,
   listPublicTournaments,
@@ -60,6 +61,7 @@ router.post('/tournaments', authMiddleware, requireRole('SUPER_ADMIN', 'GAME_OPE
 router.patch('/tournaments/:id', authMiddleware, requireRole('SUPER_ADMIN', 'GAME_OPERATOR'), updateTournament);
 router.post('/tournaments/:id/publish', authMiddleware, requireRole('SUPER_ADMIN', 'GAME_OPERATOR'), publishTournament);
 router.post('/tournaments/:id/cancel', authMiddleware, requireRole('SUPER_ADMIN', 'GAME_OPERATOR'), cancelTournament);
+router.post('/tournaments/:id/schedule-next-round', authMiddleware, requireRole('SUPER_ADMIN', 'GAME_OPERATOR'), scheduleNextRound);
 router.get('/tournaments/:id/registrations', authMiddleware, getTournamentRegistrations);
 
 // Public player-facing routes (called by game-service / frontend)

@@ -60,7 +60,9 @@ public class GamePersistenceService {
     private final GameEventRepository gameEventRepository;
     private final UserProfileRepository userProfileRepository;
     private final ObjectMapper objectMapper;
-    private final ExecutorService asyncWriter = Executors.newFixedThreadPool(Math.max(2, Runtime.getRuntime().availableProcessors()));
+    private final ExecutorService asyncWriter = Executors.newFixedThreadPool(
+            Math.max(16, Runtime.getRuntime().availableProcessors() * 4));
+    private final Set<String> knownProfiles = ConcurrentHashMap.newKeySet();
     private final ScheduledExecutorService flusher = Executors.newSingleThreadScheduledExecutor();
     private final ConcurrentLinkedQueue<GameEventDocument> eventQueue = new ConcurrentLinkedQueue<>();
     private final Map<String, Object> settlementLocks = new ConcurrentHashMap<>();
@@ -156,10 +158,14 @@ public class GamePersistenceService {
                 gameRepository.save(doc);
                 log.info("[Persistence] Recorded game start for gameId={}", state.getGameId());
 
-                // Ensure non-bot user profiles exist
+                // Ensure non-bot user profiles exist (skip DB query if recently verified)
                 for (PlayerState p : state.getPlayers()) {
-                    if (!p.isBot()) {
+                    if (!p.isBot() && !knownProfiles.contains(p.getPlayerId())) {
                         getOrCreateUserProfile(p.getPlayerId(), p.getDisplayName());
+                        if (knownProfiles.size() > 50_000) {
+                            knownProfiles.clear();
+                        }
+                        knownProfiles.add(p.getPlayerId());
                     }
                 }
             } catch (Exception e) {
@@ -188,7 +194,8 @@ public class GamePersistenceService {
                                 p.getScore(),
                                 p.getStatus().name(),
                                 p.isBot(),
-                                p.getPlayerId().equals(winnerId)
+                                p.getPlayerId().equals(winnerId),
+                                p.getChipBalance()
                         ))
                         .toList();
 

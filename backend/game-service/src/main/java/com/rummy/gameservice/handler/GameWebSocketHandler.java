@@ -323,6 +323,11 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
             // First touch on this node for a brand-new private table — claim ownership
             routingRegistry.registerTableOwnership(tableId);
         }
+        String previousTableId = (String) session.getAttributes().get("tableId");
+        if (previousTableId != null && !previousTableId.equals(tableId)) {
+            final String switchingPlayerId = playerId;
+            tableManager.getTable(previousTableId).ifPresent(oldActor -> oldActor.unregisterSession(switchingPlayerId, session));
+        }
         tableActor.registerSession(playerId, session);
         session.getAttributes().put("tableId", tableId);
 
@@ -424,6 +429,10 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
                 }
             }
             case "START_GAME" -> {
+                if (tableId.startsWith(TOURNAMENT_TABLE_PREFIX) && tableActor.isTournamentAutoStart()) {
+                    // Server schedules and starts tournament rounds cleanly for all seated players.
+                    return;
+                }
                 // Next deals are dealt by the server; a finished match must never be restarted by a client.
                 if (tableActor.getState().getStatus() != GameStatus.WAITING_FOR_PLAYERS) {
                     sendError(session, "GAME_ALREADY_STARTED", "This game has already been dealt", reqId);

@@ -223,4 +223,22 @@ describe('authClient token & Operations boot lifecycle', () => {
       expect(sessionStorage.getItem('rummy_close_url')).toBeNull();
     }
   });
+
+  it('pins per-tab token in sessionStorage so another Incognito tab login in localStorage does not clobber this tab', async () => {
+    const tab1Jwt = makeJwt('PLAYER_TAB1', 3600);
+    const tab2Jwt = makeJwt('PLAYER_TAB2', 3600);
+    sessionStorage.setItem('rummy_auth_token', tab1Jwt);
+    sessionStorage.setItem('rummy_player_id', 'PLAYER_TAB1');
+    localStorage.setItem('rummy_auth_token', tab2Jwt);
+    localStorage.setItem('rummy_player_id', 'PLAYER_TAB2');
+
+    expect(getAuthToken()).toBe(tab1Jwt);
+    expect(getAuthenticatedPlayerId()).toBe('PLAYER_TAB1');
+
+    // Clearing Tab 1's auth must not remove Tab 2's shared localStorage token
+    clearAuthToken();
+    expect(sessionStorage.getItem('rummy_auth_token')).toBeNull();
+    expect(localStorage.getItem('rummy_auth_token')).toBe(tab2Jwt);
+    expect(localStorage.getItem('rummy_player_id')).toBe('PLAYER_TAB2');
+  });
 });

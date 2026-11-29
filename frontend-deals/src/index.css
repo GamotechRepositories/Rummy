@@ -6500,8 +6500,7 @@ h1, h2, h3, h4, .font-display {
   height: 100%;
   max-height: 100%;
   z-index: 1500;
-  display: flex;
-  flex-direction: column;
+  display: block;
   background-color: #0a0406;
   background-image:
     radial-gradient(ellipse 75% 60% at 50% 42%, rgba(45, 10, 12, 0.42) 0%, rgba(8, 3, 4, 0.96) 100%);
@@ -6569,13 +6568,14 @@ h1, h2, h3, h4, .font-display {
 .res-panel {
   width: 100%;
   max-width: 920px;
+  min-width: 0;
+  min-height: 100%;
   margin: 0 auto;
-  padding: clamp(12px, 2.2vh, 22px) clamp(12px, 2.5vw, 24px) 32px;
+  padding: clamp(12px, 2.2vh, 22px) clamp(12px, 2.5vw, 24px) max(32px, calc(20px + env(safe-area-inset-bottom, 0px)));
   display: flex;
   flex-direction: column;
   gap: 12px;
   box-sizing: border-box;
-  flex: 1 0 auto;
 }
 
 .res-topbar-row {
@@ -6615,14 +6615,16 @@ h1, h2, h3, h4, .font-display {
 
 /* Main Ledger Card — mirrors .stake-card.his-card */
 .stake-card.res-card {
+  width: 100%;
+  min-width: 0;
   padding: 20px 22px 16px !important;
   gap: 0 !important;
   align-items: stretch !important;
   text-align: left !important;
-  height: auto;
-  max-height: none;
-  overflow: visible;
-  flex: 0 0 auto;
+  height: auto !important;
+  max-height: none !important;
+  overflow: visible !important;
+  flex: 0 0 auto !important;
 }
 
 .res-emblem {
@@ -6860,6 +6862,8 @@ h1, h2, h3, h4, .font-display {
 /* Multi-deal Scorecard Table overrides inside flat ledger */
 .res-ledger-scroll {
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
   padding: 4px 0 6px;
   scrollbar-width: thin;
   scrollbar-color: rgba(212, 175, 55, 0.28) transparent;
@@ -7204,7 +7208,7 @@ h1, h2, h3, h4, .font-display {
 
 @media (max-width: 680px) {
   .res-panel {
-    padding: 8px 10px 20px;
+    padding: 8px 10px max(28px, calc(16px + env(safe-area-inset-bottom, 0px)));
     gap: 8px;
   }
   .stake-card.res-card {
@@ -7558,8 +7562,8 @@ body.mobile-landscape-play .stake-screen {
   overflow: hidden !important;
 }
 
-body.simulated-landscape .stake-card,
-body.mobile-landscape-play .stake-card {
+body.simulated-landscape .stake-card:not(.res-card),
+body.mobile-landscape-play .stake-card:not(.res-card) {
   width: 100% !important;
   max-width: min(580px, 96%) !important;
   max-height: calc(100% - 6px) !important;
@@ -8178,12 +8182,16 @@ body.mobile-landscape-play .result-page-screen {
   -webkit-overflow-scrolling: touch !important;
   touch-action: pan-y !important;
   overscroll-behavior: contain !important;
-  display: flex !important;
-  flex-direction: column !important;
+  display: block !important;
 }
 
 body.simulated-landscape .result-page-screen {
-  touch-action: manipulation !important;
+  touch-action: none !important;
+}
+
+body.simulated-landscape .result-page-screen button,
+body.simulated-landscape .result-page-screen a {
+  touch-action: manipulation;
 }
 
 body.simulated-landscape .result-page-screen::before,
@@ -8196,7 +8204,11 @@ body.mobile-landscape-play .result-page-screen::after {
 body.simulated-landscape .res-panel,
 body.mobile-landscape-play .res-panel {
   max-width: min(840px, 96%) !important;
-  padding: 6px 10px 22px !important;
+  min-height: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 6px 10px max(28px, calc(18px + env(safe-area-inset-bottom, 0px))) !important;
   gap: 6px !important;
 }
 
@@ -8690,13 +8702,16 @@ body.mobile-landscape-play .dealer-puck {
     -webkit-overflow-scrolling: touch !important;
     touch-action: pan-y !important;
     overscroll-behavior: contain !important;
-    display: flex !important;
-    flex-direction: column !important;
+    display: block !important;
   }
 
   .res-panel {
     max-width: min(840px, 96%) !important;
-    padding: 6px 10px 22px !important;
+    min-height: 100%;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 6px 10px max(28px, calc(18px + env(safe-area-inset-bottom, 0px))) !important;
     gap: 6px !important;
   }
 
@@ -9092,8 +9107,8 @@ body.simulated-landscape {
     overflow: hidden;
   }
 
-  body.mobile-landscape-play .stake-card,
-  .stake-card {
+  body.mobile-landscape-play .stake-card:not(.res-card),
+  .stake-card:not(.res-card) {
     margin-top: 0;
     padding: clamp(4px, 1dvh, 8px) clamp(12px, 2.5vw, 20px) clamp(8px, 1.5dvh, 14px);
     gap: clamp(4px, 1dvh, 10px);
@@ -9134,7 +9149,7 @@ body.simulated-landscape {
     padding: 8px 12px 20px;
   }
 
-  body:not(.simulated-landscape) .stake-card {
+  body:not(.simulated-landscape) .stake-card:not(.res-card) {
     margin-top: 0;
     padding: clamp(6px, 1.2dvh, 10px) clamp(10px, 3vw, 14px) clamp(8px, 1.5dvh, 14px);
     border-radius: 18px;
@@ -11677,4 +11692,147 @@ body.mobile-landscape-play .prv-waiting-card {
 body.simulated-landscape .his-panel,
 body.mobile-landscape-play .his-panel {
   max-height: calc(100vw - 60px);
+}
+
+
+/* ========== NAVBAR NOTIFICATIONS BUTTON & PAGE ========== */
+.lobby-notif-btn.active {
+  background: rgba(65, 14, 18, 0.95);
+  border-color: rgba(246, 220, 138, 0.8);
+  color: #fff8ea;
+}
+
+.lobby-notif-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #e11d48;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 17px;
+  text-align: center;
+  border: 1.5px solid #180507;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+
+.notif-empty-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 36px 16px;
+}
+
+.notif-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 2px 12px;
+}
+
+.notif-card {
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(212, 175, 55, 0.2);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.notif-card.unread {
+  background: rgba(34, 24, 8, 0.72);
+  border-color: rgba(246, 220, 138, 0.55);
+  box-shadow: 0 0 0 1px rgba(212, 175, 55, 0.14);
+}
+
+.notif-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.notif-card-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.notif-unread-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fbbf24;
+  flex-shrink: 0;
+}
+
+.notif-card-title {
+  color: #fef3c7;
+  font-size: 13.5px;
+}
+
+.notif-card-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.notif-card-msg {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #e2e8f0;
+}
+
+.notif-schedule-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  color: #a7f3d0;
+  font-size: 12px;
+}
+
+.notif-countdown-chip {
+  font-weight: 800;
+  color: #fde68a;
+  font-size: 11.5px;
+}
+
+.notif-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.notif-action-btn {
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(212, 175, 55, 0.35);
+  background: rgba(24, 5, 7, 0.75);
+  color: #fef3c7;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.notif-action-btn--primary {
+  background: linear-gradient(135deg, #d4af37, #b78620);
+  color: #1f1404;
+  border-color: rgba(254, 240, 138, 0.6);
 }

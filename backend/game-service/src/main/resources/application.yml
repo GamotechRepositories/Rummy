@@ -71,7 +71,7 @@ rummy:
     send-timeout-ms: ${RUMMY_WS_SEND_TIMEOUT_MS:10000}
   tables:
     # Refuse new private tables beyond this; matchmaking should place players on another node.
-    max-per-node: ${RUMMY_MAX_TABLES_PER_NODE:20000}
+    max-per-node: ${RUMMY_MAX_TABLES_PER_NODE:100000}
     # Finished matches stay in memory this long so players can see results and settlement.
     finished-grace-seconds: 180
     # Waiting rooms with nobody connected are dropped after this long.
@@ -114,8 +114,8 @@ rummy:
     # Optional semicolon-separated origin -> rulesets map for single-backend multi-frontend setups
     origin-rulesets: ${RUMMY_ORIGIN_RULESETS:}
     http-rate-limit:
-      capacity: ${RUMMY_HTTP_RATE_LIMIT_CAPACITY:30}
-      refill-rate: ${RUMMY_HTTP_RATE_LIMIT_REFILL_RATE:10.0}
+      capacity: ${RUMMY_HTTP_RATE_LIMIT_CAPACITY:250}
+      refill-rate: ${RUMMY_HTTP_RATE_LIMIT_REFILL_RATE:100.0}
     # Required for /api/admin/**, /api/fraud/**, /api/wallet/platform-revenue (header X-Admin-Key). Empty = disabled.
     admin-api-key: ${RUMMY_ADMIN_API_KEY:}
     jwt:

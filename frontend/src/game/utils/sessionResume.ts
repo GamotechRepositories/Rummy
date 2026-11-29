@@ -21,25 +21,45 @@ export interface PersistedCardGroupData {
 
 function storageGet(key: string): string | null {
   try {
-    return localStorage.getItem(key) ?? sessionStorage.getItem(key);
+    return sessionStorage.getItem(key) ?? localStorage.getItem(key);
   } catch {
     return null;
   }
 }
 
-function storageSet(key: string, value: string): void {
+function getTabPlayerId(): string | null {
   try {
-    localStorage.setItem(key, value);
+    return getAuthenticatedPlayerId() ?? sessionStorage.getItem(KEYS.playerId);
+  } catch {
+    return getAuthenticatedPlayerId();
+  }
+}
+
+function scopedActiveTableKey(playerId: string): string {
+  return `${KEYS.activeTable}:${playerId}`;
+}
+
+function storageSet(key: string, value: string, playerId?: string | null): void {
+  try {
     sessionStorage.setItem(key, value);
+    const pid = playerId ?? getTabPlayerId();
+    const localPid = localStorage.getItem(KEYS.playerId);
+    if (!pid || !localPid || localPid === pid) {
+      localStorage.setItem(key, value);
+    }
   } catch {
     // ignore
   }
 }
 
-function storageRemove(key: string): void {
+function storageRemove(key: string, playerId?: string | null): void {
   try {
-    localStorage.removeItem(key);
     sessionStorage.removeItem(key);
+    const pid = playerId ?? getTabPlayerId();
+    const localPid = localStorage.getItem(KEYS.playerId);
+    if (!pid || !localPid || localPid === pid) {
+      localStorage.removeItem(key);
+    }
   } catch {
     // ignore
   }
@@ -48,10 +68,19 @@ function storageRemove(key: string): void {
 export function getOrCreatePlayerId(): string {
   const fromToken = getAuthenticatedPlayerId();
   if (fromToken) return fromToken;
-  const existing = storageGet(KEYS.playerId);
-  if (existing) return existing;
+  try {
+    const fromSession = sessionStorage.getItem(KEYS.playerId);
+    if (fromSession) return fromSession;
+    const fromLocal = localStorage.getItem(KEYS.playerId);
+    if (fromLocal) {
+      sessionStorage.setItem(KEYS.playerId, fromLocal);
+      return fromLocal;
+    }
+  } catch {
+    // ignore
+  }
   const newId = 'PLAYER_' + Math.floor(1000 + Math.random() * 9000);
-  storageSet(KEYS.playerId, newId);
+  storageSet(KEYS.playerId, newId, newId);
   return newId;
 }
 
@@ -61,16 +90,37 @@ export function persistActiveSession(opts: {
   displayName: string;
   lastGameConfig?: { rulesetId: string; entryFee: number; maxPlayers: number } | null;
 }): void {
-  storageSet(KEYS.playerId, opts.playerId);
-  storageSet(KEYS.activeTable, opts.tableId);
-  storageSet(KEYS.displayName, opts.displayName);
+  try {
+    sessionStorage.setItem(KEYS.playerId, opts.playerId);
+    sessionStorage.setItem(KEYS.activeTable, opts.tableId);
+    sessionStorage.setItem(scopedActiveTableKey(opts.playerId), opts.tableId);
+    sessionStorage.setItem(KEYS.displayName, opts.displayName);
+    localStorage.setItem(scopedActiveTableKey(opts.playerId), opts.tableId);
+    const localPid = localStorage.getItem(KEYS.playerId);
+    if (!localPid || localPid === opts.playerId) {
+      localStorage.setItem(KEYS.playerId, opts.playerId);
+      localStorage.setItem(KEYS.activeTable, opts.tableId);
+      localStorage.setItem(KEYS.displayName, opts.displayName);
+    }
+  } catch {
+    // ignore
+  }
   if (opts.lastGameConfig) {
-    storageSet(KEYS.lastConfig, JSON.stringify(opts.lastGameConfig));
+    storageSet(KEYS.lastConfig, JSON.stringify(opts.lastGameConfig), opts.playerId);
   }
 }
 
 export function clearActiveSessionLocal(): void {
-  storageRemove(KEYS.activeTable);
+  const pid = getTabPlayerId();
+  storageRemove(KEYS.activeTable, pid);
+  if (pid) {
+    try {
+      sessionStorage.removeItem(scopedActiveTableKey(pid));
+      localStorage.removeItem(scopedActiveTableKey(pid));
+    } catch {
+      // ignore
+    }
+  }
   clearPersistedCardGroups();
 }
 
@@ -134,7 +184,20 @@ export function readPersistedDisplayName(): string | null {
 }
 
 export function readPersistedActiveTable(): string | null {
-  return storageGet(KEYS.activeTable);
+  try {
+    const fromSession = sessionStorage.getItem(KEYS.activeTable);
+    if (fromSession) return fromSession;
+    const pid = getTabPlayerId();
+    if (pid) {
+      const scoped = localStorage.getItem(scopedActiveTableKey(pid));
+      if (scoped) return scoped;
+      const localPid = localStorage.getItem(KEYS.playerId);
+      return localPid && localPid !== pid ? null : localStorage.getItem(KEYS.activeTable);
+    }
+    return localStorage.getItem(KEYS.activeTable);
+  } catch {
+    return null;
+  }
 }
 
 export function readPersistedLastConfig(): {

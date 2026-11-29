@@ -2,27 +2,58 @@ import React from 'react';
 import { useLandscapeGate } from '../components/LandscapeGate';
 
 /**
+ * Converts physical touch deltas (`prev - curr`) into visual `scrollTop` / `scrollLeft`
+ * deltas under CSS rotation:
+ * - 90deg clockwise (!isFlipped): visual +Y (down) = physical -X, visual +X (right) = physical +Y
+ * - 270deg clockwise (isFlipped): visual +Y (down) = physical +X, visual +X (right) = physical -Y
+ */
+export function mapSimulatedTouchDeltas(
+  physDx: number,
+  physDy: number,
+  isFlipped: boolean
+): { deltaY: number; deltaX: number } {
+  return {
+    deltaY: isFlipped ? physDx : -physDx,
+    deltaX: isFlipped ? -physDy : physDy,
+  };
+}
+
+function findHorizontalScroller(start: EventTarget | null, boundary: HTMLElement): HTMLElement | null {
+  let cur = start instanceof HTMLElement ? start : null;
+  while (cur && cur !== boundary) {
+    if (cur.scrollWidth > cur.clientWidth + 2) {
+      const overflowX = window.getComputedStyle(cur).overflowX;
+      if (overflowX === 'auto' || overflowX === 'scroll') {
+        return cur;
+      }
+    }
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
+/**
  * Ensures smooth, reliable scrolling inside modal dialog cards, sheets, and pages on:
- * 1. iPhone Safari (translates touch gestures across 90° / 270° rotated simulated-landscape coordinates,
- *    and prevents iOS Safari rubber-band page cancellation).
+ * 1. iPhone Safari / Auto-Rotate-Off Android (translates touch gestures across 90° / 270° rotated
+ *    simulated-landscape coordinates, and prevents iOS Safari rubber-band page cancellation).
  * 2. Desktop Browser & Mobile Chrome (translates mouse wheel & touch delta across all orientations).
  */
 export function useModalScroll<T extends HTMLElement = HTMLDivElement>() {
   const { simulatedLandscape, isFlipped } = useLandscapeGate();
   const touchStart = React.useRef({ x: 0, y: 0, originX: 0, originY: 0, dragged: false, isTracking: false });
   const ref = React.useRef<T | null>(null);
+  const [node, setNode] = React.useState<T | null>(null);
+
+  const containerRef = React.useCallback((el: T | null) => {
+    ref.current = el;
+    setNode(el);
+  }, []);
 
   const handleScrollDelta = React.useCallback(
     (target: HTMLElement, rawDeltaX: number, rawDeltaY: number) => {
-      let delta = 0;
-      if (simulatedLandscape) {
-        // Visual vertical axis is physical horizontal axis
-        // When dragging up/swiping to scroll down, dx > 0
-        delta = isFlipped ? -rawDeltaX : rawDeltaX;
-      } else {
-        // Native orientation or standard desktop browser
-        delta = rawDeltaY;
-      }
+      const delta = simulatedLandscape
+        ? mapSimulatedTouchDeltas(rawDeltaX, rawDeltaY, isFlipped).deltaY
+        : rawDeltaY;
 
       if (delta !== 0 && target.scrollHeight > target.clientHeight) {
         target.scrollTop += delta;
@@ -70,6 +101,7 @@ export function useModalScroll<T extends HTMLElement = HTMLDivElement>() {
       if (scrolled) {
         touchStart.current.x = touch.clientX;
         touchStart.current.y = touch.clientY;
+        e.stopPropagation();
       }
     },
     [handleScrollDelta, simulatedLandscape]
@@ -96,39 +128,60 @@ export function useModalScroll<T extends HTMLElement = HTMLDivElement>() {
 
   // Active Native Listeners with passive: false only when simulatedLandscape rotates coordinates
   React.useEffect(() => {
-    const el = ref.current;
+    const el = node;
     if (!el || !simulatedLandscape) return;
 
     let originX = 0;
     let originY = 0;
-    let startX = 0;
-    let dragged = false;
+    let lastX = 0;
+    let lastY = 0;
+    let axis: 'v' | 'h' | null = null;
     let tracking = false;
+    let hScroller: HTMLElement | null = null;
 
     const nativeTouchStart = (e: TouchEvent) => {
       if (!e.touches[0]) return;
       originX = e.touches[0].clientX;
       originY = e.touches[0].clientY;
-      startX = originX;
-      dragged = false;
+      lastX = originX;
+      lastY = originY;
+      axis = null;
       tracking = true;
+      hScroller = findHorizontalScroller(e.target, el);
     };
 
     const nativeTouchMove = (e: TouchEvent) => {
       if (!tracking || !e.touches[0]) return;
       const touch = e.touches[0];
-      if (!dragged) {
+      if (!axis) {
         if (Math.hypot(touch.clientX - originX, touch.clientY - originY) <= 6) {
           return;
         }
-        dragged = true;
+        const total = mapSimulatedTouchDeltas(originX - touch.clientX, originY - touch.clientY, isFlipped);
+        axis = hScroller && Math.abs(total.deltaX) > Math.abs(total.deltaY) * 1.15 ? 'h' : 'v';
       }
-      const dx = startX - touch.clientX;
-      const delta = isFlipped ? -dx : dx;
 
-      if (delta !== 0 && el.scrollHeight > el.clientHeight) {
-        el.scrollTop += delta;
-        startX = touch.clientX;
+      const physDx = lastX - touch.clientX;
+      const physDy = lastY - touch.clientY;
+      lastX = touch.clientX;
+      lastY = touch.clientY;
+
+      const { deltaY, deltaX } = mapSimulatedTouchDeltas(physDx, physDy, isFlipped);
+
+      if (axis === 'h' && hScroller) {
+        if (deltaX !== 0) {
+          hScroller.scrollLeft += deltaX;
+        }
+        if (e.cancelable) {
+          e.preventDefault();
+        }
+        return;
+      }
+
+      if (axis === 'v' && el.scrollHeight > el.clientHeight) {
+        if (deltaY !== 0) {
+          el.scrollTop += deltaY;
+        }
         if (e.cancelable) {
           e.preventDefault();
         }
@@ -137,7 +190,8 @@ export function useModalScroll<T extends HTMLElement = HTMLDivElement>() {
 
     const nativeTouchEnd = () => {
       tracking = false;
-      dragged = false;
+      axis = null;
+      hScroller = null;
     };
 
     const nativeWheel = (e: WheelEvent) => {
@@ -163,7 +217,7 @@ export function useModalScroll<T extends HTMLElement = HTMLDivElement>() {
       el.removeEventListener('touchcancel', nativeTouchEnd);
       el.removeEventListener('wheel', nativeWheel);
     };
-  }, [simulatedLandscape, isFlipped]);
+  }, [node, simulatedLandscape, isFlipped]);
 
-  return { containerRef: ref, ref, onTouchStart, onTouchMove, onTouchEnd, onWheel };
+  return { containerRef, ref, onTouchStart, onTouchMove, onTouchEnd, onWheel };
 }

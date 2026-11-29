@@ -172,7 +172,16 @@ export function exitToOperatorLobby(explicitCloseUrl?: string | null): void {
 
 export function getAuthToken(): string | null {
   try {
-    return localStorage.getItem(TOKEN_KEY);
+    const tabToken = sessionStorage.getItem(TOKEN_KEY);
+    if (tabToken) return tabToken;
+    const sharedToken = localStorage.getItem(TOKEN_KEY);
+    if (sharedToken) {
+      // Pin inherited token to this tab so another tab logging in (e.g. Incognito) cannot overwrite it.
+      sessionStorage.setItem(TOKEN_KEY, sharedToken);
+      const sub = decodeClaims(sharedToken)?.sub;
+      if (sub) sessionStorage.setItem(PLAYER_ID_KEY, sub);
+    }
+    return sharedToken;
   } catch {
     return null;
   }
@@ -184,14 +193,30 @@ export function getAuthenticatedPlayerId(): string | null {
   return token ? decodeClaims(token)?.sub ?? null : null;
 }
 
-function storeToken(response: TokenResponse): string {
+function getTabPinnedPlayerId(): string | null {
   try {
-    localStorage.setItem(TOKEN_KEY, response.token);
-    localStorage.setItem(PLAYER_ID_KEY, response.playerId);
+    const tabTok = sessionStorage.getItem(TOKEN_KEY);
+    const sub = tabTok ? decodeClaims(tabTok)?.sub : null;
+    return sub ?? sessionStorage.getItem(PLAYER_ID_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function storeToken(response: TokenResponse, onlyUpdateMatchingLocal = false): string {
+  try {
+    sessionStorage.setItem(TOKEN_KEY, response.token);
     sessionStorage.setItem(PLAYER_ID_KEY, response.playerId);
     if (response.displayName) {
-      localStorage.setItem(DISPLAY_NAME_KEY, response.displayName);
       sessionStorage.setItem(DISPLAY_NAME_KEY, response.displayName);
+    }
+    const existingLocalPlayer = localStorage.getItem(PLAYER_ID_KEY);
+    if (!onlyUpdateMatchingLocal || !existingLocalPlayer || existingLocalPlayer === response.playerId) {
+      localStorage.setItem(TOKEN_KEY, response.token);
+      localStorage.setItem(PLAYER_ID_KEY, response.playerId);
+      if (response.displayName) {
+        localStorage.setItem(DISPLAY_NAME_KEY, response.displayName);
+      }
     }
   } catch {
     // storage unavailable (private mode) — token still usable for this page load
@@ -206,11 +231,18 @@ function storeToken(response: TokenResponse): string {
 
 export function clearAuthToken(): void {
   try {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(PLAYER_ID_KEY);
-    localStorage.removeItem(DISPLAY_NAME_KEY);
+    const tabPlayer = getTabPinnedPlayerId();
+    sessionStorage.removeItem(TOKEN_KEY);
     sessionStorage.removeItem(PLAYER_ID_KEY);
     sessionStorage.removeItem(DISPLAY_NAME_KEY);
+
+    const localTok = localStorage.getItem(TOKEN_KEY);
+    const localPlayer = (localTok ? decodeClaims(localTok)?.sub : null) ?? localStorage.getItem(PLAYER_ID_KEY);
+    if (!tabPlayer || !localPlayer || localPlayer === tabPlayer) {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(PLAYER_ID_KEY);
+      localStorage.removeItem(DISPLAY_NAME_KEY);
+    }
   } catch {
     // ignore
   }
@@ -346,7 +378,7 @@ export function ensureAuthToken(displayName?: string): Promise<string | null> {
         headers: { Authorization: `Bearer ${existing}`, 'Content-Type': 'application/json' },
         body: JSON.stringify(displayName ? { name: displayName } : {}),
       });
-      if (res.ok) return storeToken(await res.json());
+      if (res.ok) return storeToken(await res.json(), true);
       if (res.status === 401 || res.status === 403) {
         clearAuthToken();
         return null;

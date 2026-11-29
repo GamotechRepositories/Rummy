@@ -41,8 +41,11 @@ public class TournamentDocument {
     private Instant startsAt;
 
     private String status = "DRAFT"; // DRAFT, REGISTERING, STARTING, RUNNING, COMPLETED, CANCELLED
+    private Instant startingClaimedAt;
 
     private String operatorScope = "ALL";
+    private int registeredCount = 0;
+    private int checkedInCount = 0;
     private List<Registration> registrations = new ArrayList<>();
     private List<RoundRecord> rounds = new ArrayList<>();
     private Map<String, String> playerActiveTables = new LinkedHashMap<>();
@@ -51,6 +54,12 @@ public class TournamentDocument {
     private double platformProfitRs = 0;
     private String createdByAdminId = "";
     private String cancelledReason;
+    private boolean awaitingNextRoundSchedule = false;
+    private Integer pendingRoundNumber;
+    private List<String> pendingRoundPlayerIds = new ArrayList<>();
+    private Instant nextRoundScheduledAt;
+    private String nextRoundScheduledByAdminId;
+    private Instant nextRoundNotificationSentAt;
 
     public static class PrizeTier {
         private int rank;
@@ -139,6 +148,7 @@ public class TournamentDocument {
         private List<String> qualifiedPlayerIds = new ArrayList<>();
         private Map<String, RoundTableOutcome> tableOutcomes = new LinkedHashMap<>();
         private String status = "PENDING"; // PENDING, RUNNING, DONE
+        private String hostNodeId;
         private Instant startedAt;
         private Instant finishedAt;
 
@@ -152,6 +162,8 @@ public class TournamentDocument {
         public void setTableOutcomes(Map<String, RoundTableOutcome> tableOutcomes) { this.tableOutcomes = tableOutcomes; }
         public String getStatus() { return status; }
         public void setStatus(String status) { this.status = status; }
+        public String getHostNodeId() { return hostNodeId; }
+        public void setHostNodeId(String hostNodeId) { this.hostNodeId = hostNodeId; }
         public Instant getStartedAt() { return startedAt; }
         public void setStartedAt(Instant startedAt) { this.startedAt = startedAt; }
         public Instant getFinishedAt() { return finishedAt; }
@@ -219,8 +231,20 @@ public class TournamentDocument {
     public void setStartsAt(Instant startsAt) { this.startsAt = startsAt; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
+    public Instant getStartingClaimedAt() { return startingClaimedAt; }
+    public void setStartingClaimedAt(Instant startingClaimedAt) { this.startingClaimedAt = startingClaimedAt; }
     public String getOperatorScope() { return operatorScope; }
     public void setOperatorScope(String operatorScope) { this.operatorScope = operatorScope; }
+    public int getRegisteredCount() { return registeredCount; }
+    public void setRegisteredCount(int registeredCount) { this.registeredCount = registeredCount; }
+    public int getCheckedInCount() { return checkedInCount; }
+    public void setCheckedInCount(int checkedInCount) { this.checkedInCount = checkedInCount; }
+    public int effectiveRegisteredCount() {
+        return Math.max(registeredCount, registrations != null ? registrations.size() : 0);
+    }
+    public int effectiveCheckedInCount() {
+        return Math.max(checkedInCount, checkedInPlayerIds != null ? checkedInPlayerIds.size() : 0);
+    }
     public List<Registration> getRegistrations() { return registrations; }
     public void setRegistrations(List<Registration> registrations) { this.registrations = registrations; }
     public List<RoundRecord> getRounds() { return rounds; }
@@ -237,4 +261,16 @@ public class TournamentDocument {
     public void setCreatedByAdminId(String createdByAdminId) { this.createdByAdminId = createdByAdminId; }
     public String getCancelledReason() { return cancelledReason; }
     public void setCancelledReason(String cancelledReason) { this.cancelledReason = cancelledReason; }
+    public boolean isAwaitingNextRoundSchedule() { return awaitingNextRoundSchedule; }
+    public void setAwaitingNextRoundSchedule(boolean awaitingNextRoundSchedule) { this.awaitingNextRoundSchedule = awaitingNextRoundSchedule; }
+    public Integer getPendingRoundNumber() { return pendingRoundNumber; }
+    public void setPendingRoundNumber(Integer pendingRoundNumber) { this.pendingRoundNumber = pendingRoundNumber; }
+    public List<String> getPendingRoundPlayerIds() { return pendingRoundPlayerIds; }
+    public void setPendingRoundPlayerIds(List<String> pendingRoundPlayerIds) { this.pendingRoundPlayerIds = pendingRoundPlayerIds; }
+    public Instant getNextRoundScheduledAt() { return nextRoundScheduledAt; }
+    public void setNextRoundScheduledAt(Instant nextRoundScheduledAt) { this.nextRoundScheduledAt = nextRoundScheduledAt; }
+    public String getNextRoundScheduledByAdminId() { return nextRoundScheduledByAdminId; }
+    public void setNextRoundScheduledByAdminId(String nextRoundScheduledByAdminId) { this.nextRoundScheduledByAdminId = nextRoundScheduledByAdminId; }
+    public Instant getNextRoundNotificationSentAt() { return nextRoundNotificationSentAt; }
+    public void setNextRoundNotificationSentAt(Instant nextRoundNotificationSentAt) { this.nextRoundNotificationSentAt = nextRoundNotificationSentAt; }
 }

@@ -54,6 +54,7 @@ function orderBySeat<T extends { seatIndex: number }>(
 
 export const GameBoard: React.FC = () => {
   const {
+    tableId,
     gameState,
     connectionStatus,
     errorMessage,
@@ -138,15 +139,21 @@ export const GameBoard: React.FC = () => {
   }, []);
 
   React.useEffect(() => {
-    if (!resumePending || gameState) return;
-    socketClient.ensureTableJoined();
+    if (gameState) {
+      setResumeFailed(false);
+    }
+  }, [gameState, tableId]);
+
+  React.useEffect(() => {
+    if (!resumePending || gameState || resumeFailed) return;
+    socketClient.joinNextTournamentTable();
     const t = window.setTimeout(() => {
       if (!useGameStore.getState().gameState) {
         setResumeFailed(true);
       }
-    }, 8000);
+    }, 12000);
     return () => window.clearTimeout(t);
-  }, [resumePending, gameState]);
+  }, [resumePending, gameState, tableId, resumeFailed]);
 
   // Fresh deal → play dealer flight only on lobby→table transition or deal transitions (never on refresh/resume)
   useLayoutEffect(() => {
@@ -371,35 +378,64 @@ export const GameBoard: React.FC = () => {
   const balanceLabel = walletBalance !== null ? `${currencySym}${formatCompactRs(walletBalance)}` : `${currencySym} —`;
   const leaveRupees = isPointsTable ? (leavePenalty * pointValue).toFixed(2) : null;
 
+  const isSwitchingTournament = Boolean(tableId && tableId.startsWith('TBL_TRN_'));
+
   if (!gameState) {
     return (
       <div className="game-frame" style={{ display: 'grid', placeItems: 'center' }}>
         <div style={{ textAlign: 'center', color: '#e2e8f0', maxWidth: 360, padding: 16 }}>
           <div style={{ fontWeight: 800, fontSize: 18 }}>
-            {resumeFailed ? 'Could not rejoin table' : resumePending ? 'Rejoining your table…' : 'Loading table…'}
+            {resumeFailed
+              ? 'Could not rejoin table'
+              : isSwitchingTournament
+                ? 'Joining Tournament Round…'
+                : resumePending
+                  ? 'Rejoining your table…'
+                  : 'Loading table…'}
           </div>
           <div style={{ marginTop: 8, fontSize: 13, color: '#94a3b8' }}>
             {resumeFailed
               ? 'The table may have ended, or the connection dropped. Return to lobby to play again.'
-              : 'Restoring your active hand — hang tight.'}
+              : isSwitchingTournament
+                ? 'Connecting you to your round table — match will start automatically.'
+                : 'Restoring your active hand — hang tight.'}
           </div>
           {resumeFailed && (
-            <button
-              type="button"
-              onClick={handleLeaveTable}
-              style={{
-                marginTop: 16,
-                padding: '10px 18px',
-                borderRadius: 12,
-                border: '1px solid rgba(251,191,36,0.45)',
-                background: 'linear-gradient(135deg,#f59e0b,#d97706)',
-                color: '#111',
-                fontWeight: 800,
-                cursor: 'pointer',
-              }}
-            >
-              Back to lobby
-            </button>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 16 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setResumeFailed(false);
+                  socketClient.joinNextTournamentTable();
+                }}
+                style={{
+                  padding: '10px 18px',
+                  borderRadius: 12,
+                  border: '1px solid rgba(52,211,153,0.45)',
+                  background: 'linear-gradient(135deg,#10b981,#059669)',
+                  color: '#fff',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                Retry Connection
+              </button>
+              <button
+                type="button"
+                onClick={handleLeaveTable}
+                style={{
+                  padding: '10px 18px',
+                  borderRadius: 12,
+                  border: '1px solid rgba(251,191,36,0.45)',
+                  background: 'linear-gradient(135deg,#f59e0b,#d97706)',
+                  color: '#111',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                Back to lobby
+              </button>
+            </div>
           )}
         </div>
       </div>

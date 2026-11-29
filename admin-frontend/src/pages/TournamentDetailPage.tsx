@@ -14,12 +14,16 @@ import {
   Search,
   ExternalLink,
   Award,
+  Bell,
+  Calendar,
+  Play,
 } from 'lucide-react';
 
 interface TablePlayer {
   playerId: string;
   displayName: string;
   finalScore: number;
+  chipBalance?: number;
   won: boolean;
   qualified: boolean;
   status: string;
@@ -34,14 +38,44 @@ interface RoundTable {
   players: TablePlayer[];
 }
 
+interface EligiblePlayerInfo {
+  playerId: string;
+  displayName: string;
+  tableId: string | null;
+  isTableWinner: boolean;
+  reason: string;
+  score: number;
+  chipBalance: number;
+}
+
+interface RoundWinnerInfo {
+  playerId: string;
+  displayName: string;
+  tableId: string;
+  score: number;
+  chipBalance: number;
+}
+
 interface RoundDetail {
   roundNumber: number;
   status: string;
   startedAt?: string;
   finishedAt?: string;
   tableCount: number;
+  completedTableCount?: number;
+  allTablesFinished?: boolean;
   qualifiedPlayerIds: string[];
+  winners?: RoundWinnerInfo[];
+  eligiblePlayers?: EligiblePlayerInfo[];
   tables: RoundTable[];
+}
+
+interface PendingNextRoundInfo {
+  awaitingNextRoundSchedule: boolean;
+  pendingRoundNumber: number | null;
+  nextRoundScheduledAt?: string | null;
+  nextRoundNotificationSentAt?: string | null;
+  eligiblePlayers: EligiblePlayerInfo[];
 }
 
 interface PlayerRoundEntry {
@@ -75,9 +109,14 @@ const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
   CANCELLED:   { label: 'Cancelled',   cls: 'badge-rose' },
 };
 
-function fmtDate(iso?: string) {
+function fmtDate(iso?: string | null) {
   if (!iso) return '—';
   return new Date(iso).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+function isoLocal(date = new Date(Date.now() + 15 * 60_000)) {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 export const TournamentDetailPage: React.FC = () => {
@@ -87,6 +126,16 @@ export const TournamentDetailPage: React.FC = () => {
   const [tournament, setTournament] = useState<any>(null);
   const [roundDetails, setRoundDetails] = useState<RoundDetail[]>([]);
   const [playerProfiles, setPlayerProfiles] = useState<PlayerProfile[]>([]);
+  const [summaryCounts, setSummaryCounts] = useState<{
+    registeredCount: number;
+    checkedInCount: number;
+    refundedCount: number;
+    truncatedPlayers?: boolean;
+  } | null>(null);
+  const [pendingNextRound, setPendingNextRound] = useState<PendingNextRoundInfo | null>(null);
+  const [scheduleInput, setScheduleInput] = useState<string>(() => isoLocal());
+  const [scheduling, setScheduling] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'ROUNDS' | 'PLAYERS' | 'RANKINGS'>('ROUNDS');
@@ -102,6 +151,12 @@ export const TournamentDetailPage: React.FC = () => {
       setTournament(res.data.tournament);
       setRoundDetails(res.data.roundDetails || []);
       setPlayerProfiles(res.data.playerProfiles || []);
+      setSummaryCounts(res.data.summaryCounts || null);
+      const pending: PendingNextRoundInfo | null = res.data.pendingNextRound || null;
+      setPendingNextRound(pending);
+      if (pending?.nextRoundScheduledAt) {
+        setScheduleInput(isoLocal(new Date(pending.nextRoundScheduledAt)));
+      }
       if (selectedPlayer) {
         const updated = (res.data.playerProfiles || []).find((p: PlayerProfile) => p.playerId === selectedPlayer.playerId);
         if (updated) setSelectedPlayer(updated);
@@ -116,6 +171,28 @@ export const TournamentDetailPage: React.FC = () => {
   useEffect(() => {
     fetchDetail();
   }, [fetchDetail]);
+
+  const handleScheduleNextRound = async (startNow: boolean) => {
+    if (!tournamentId) return;
+    if (!startNow && !scheduleInput) {
+      alert('Please select a date & time for the next round.');
+      return;
+    }
+    setScheduling(true);
+    setNotice(null);
+    try {
+      const payload = startNow
+        ? { startNow: true }
+        : { scheduledAt: new Date(scheduleInput).toISOString() };
+      const res = await api.post(`/tournaments/${tournamentId}/schedule-next-round`, payload);
+      setNotice(res.data.message || 'Next round scheduled & eligible players notified.');
+      await fetchDetail();
+    } catch (err: any) {
+      alert(err.response?.data?.message || err.message);
+    } finally {
+      setScheduling(false);
+    }
+  };
 
   const handleCancel = async () => {
     if (!tournamentId) return;
@@ -153,11 +230,12 @@ export const TournamentDetailPage: React.FC = () => {
   const badge = STATUS_BADGE[tournament.status] ?? { label: tournament.status, cls: 'badge-dim' };
   const isCancelled = tournament.status === 'CANCELLED';
   const isCompleted = tournament.status === 'COMPLETED';
-  const registeredCount = playerProfiles.length;
-  const checkedInCount = playerProfiles.filter((p) => p.checkedIn).length;
-  const missedCount = registeredCount - checkedInCount;
+  const registeredCount = summaryCounts?.registeredCount ?? tournament.registeredCount ?? playerProfiles.length;
+  const checkedInCount = summaryCounts?.checkedInCount ?? tournament.checkedInCount ?? playerProfiles.filter((p) => p.checkedIn).length;
+  const missedCount = Math.max(0, registeredCount - checkedInCount);
   const rawCollected = registeredCount * (tournament.entryFeeRs ?? 0);
-  const refundedTotal = playerProfiles.filter((p) => p.refunded).length * (tournament.entryFeeRs ?? 0);
+  const refundedCount = summaryCounts?.refundedCount ?? playerProfiles.filter((p) => p.refunded).length;
+  const refundedTotal = refundedCount * (tournament.entryFeeRs ?? 0);
   const netCollected = isCancelled ? Math.max(0, rawCollected - refundedTotal) : rawCollected;
   const actualWinnerPaid = (tournament.finalRankings || []).reduce((sum: number, r: any) => sum + Number(r.prizeRs || 0), 0);
   const prizeOutflow = isCancelled ? 0 : isCompleted ? actualWinnerPaid : (tournament.fixedPrizeRs ?? 0);
@@ -293,13 +371,121 @@ export const TournamentDetailPage: React.FC = () => {
         )}
       </div>
 
+      {notice && (
+        <div className="admin-alert admin-alert-success">
+          <CheckCircle size={15} />
+          <span>{notice}</span>
+        </div>
+      )}
+
+      {pendingNextRound?.awaitingNextRoundSchedule && (
+        <div className="table-panel" style={{ borderColor: 'rgba(212,175,55,0.45)', background: 'linear-gradient(135deg, rgba(251,191,36,0.08), rgba(16,185,129,0.06))' }}>
+          <div className="table-panel-header" style={{ flexWrap: 'wrap', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span className="table-panel-title" style={{ color: 'var(--accent-gold)' }}>
+                📅 All Tables Finished — Schedule Round {pendingNextRound.pendingRoundNumber}
+              </span>
+              <span className="badge badge-emerald">
+                {pendingNextRound.eligiblePlayers.length} Eligible Players
+              </span>
+              {pendingNextRound.nextRoundScheduledAt && (
+                <span className="badge badge-cyan">
+                  <Bell size={11} style={{ marginRight: 4 }} />
+                  Scheduled: {fmtDate(pendingNextRound.nextRoundScheduledAt)}
+                </span>
+              )}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <label style={{ fontSize: 12, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Calendar size={13} />
+                <input
+                  type="datetime-local"
+                  value={scheduleInput}
+                  onChange={(e) => setScheduleInput(e.target.value)}
+                  style={{
+                    background: 'var(--bg-input)',
+                    border: '1px solid var(--border-highlight)',
+                    color: '#fff',
+                    borderRadius: 6,
+                    padding: '4px 8px',
+                    fontSize: 12,
+                  }}
+                />
+              </label>
+              <button
+                className="btn btn-primary"
+                disabled={scheduling}
+                onClick={() => handleScheduleNextRound(false)}
+              >
+                <Bell size={13} />
+                {scheduling
+                  ? 'Scheduling…'
+                  : pendingNextRound.nextRoundScheduledAt
+                    ? `Update Round ${pendingNextRound.pendingRoundNumber} & Re-Notify`
+                    : `Schedule Round ${pendingNextRound.pendingRoundNumber} & Notify`}
+              </button>
+              <button
+                className="btn"
+                style={{ borderColor: 'rgba(16,185,129,0.5)', color: 'var(--accent-emerald)' }}
+                disabled={scheduling}
+                onClick={() => handleScheduleNextRound(true)}
+              >
+                <Play size={13} />
+                Start Now
+              </button>
+            </div>
+          </div>
+
+          <div style={{ padding: 14 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8, color: 'var(--text-muted)' }}>
+              Next Round Eligible Players (ONLY these players receive next-round notifications; eliminated players receive none):
+            </div>
+            <div style={{ overflowX: 'auto' }}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Player</th>
+                    <th>Source Table</th>
+                    <th>Qualification</th>
+                    <th>{tournament.variant === 'POINTS_13' ? 'Score' : 'Chips'}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pendingNextRound.eligiblePlayers.map((ep, idx) => (
+                    <tr key={ep.playerId}>
+                      <td>{idx + 1}</td>
+                      <td>
+                        <div style={{ fontWeight: 700 }}>{ep.displayName}</div>
+                        <div style={{ fontSize: 10.5, color: 'var(--text-dim)' }}>{ep.playerId}</div>
+                      </td>
+                      <td><code style={{ fontSize: 11 }}>{ep.tableId || '—'}</code></td>
+                      <td>
+                        {ep.isTableWinner ? (
+                          <span className="badge badge-amber">🏆 Table Winner</span>
+                        ) : (
+                          <span className="badge badge-emerald">✓ Wildcard Qualifier</span>
+                        )}
+                      </td>
+                      <td style={{ fontFamily: 'var(--font-mono)', fontWeight: 700 }}>
+                        {tournament.variant === 'POINTS_13' ? `${ep.score} pts` : `${ep.chipBalance} chips`}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Tabs */}
       <div style={{ display: 'flex', gap: 8 }}>
         <button className={`btn ${activeTab === 'ROUNDS' ? 'btn-primary' : ''}`} onClick={() => setActiveTab('ROUNDS')}>
           <Layers size={14} /> Rounds &amp; Tables ({roundDetails.length})
         </button>
         <button className={`btn ${activeTab === 'PLAYERS' ? 'btn-primary' : ''}`} onClick={() => setActiveTab('PLAYERS')}>
-          <Users size={14} /> Player Profiles ({playerProfiles.length})
+          <Users size={14} /> Player Profiles ({registeredCount}{summaryCounts?.truncatedPlayers ? ` · showing ${playerProfiles.length}` : ''})
         </button>
         <button className={`btn ${activeTab === 'RANKINGS' ? 'btn-primary' : ''}`} onClick={() => setActiveTab('RANKINGS')}>
           <Trophy size={14} /> Final Rankings ({(tournament.finalRankings || []).length})
@@ -325,6 +511,11 @@ export const TournamentDetailPage: React.FC = () => {
                       </span>
                       <span className={`badge ${rd.status === 'DONE' ? 'badge-emerald' : 'badge-cyan'}`}>{rd.status}</span>
                       <span className="badge badge-dim">{rd.tableCount} {rd.tableCount === 1 ? 'Table' : 'Tables'}</span>
+                      <span className={`badge ${rd.allTablesFinished ? 'badge-emerald' : 'badge-amber'}`}>
+                        {rd.allTablesFinished
+                          ? `✓ All Tables Ended (${rd.completedTableCount ?? rd.tableCount}/${rd.tableCount})`
+                          : `⏳ ${rd.completedTableCount ?? 0}/${rd.tableCount} Tables Ended`}
+                      </span>
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>
                       Started: {fmtDate(rd.startedAt)} {rd.finishedAt ? `· Finished: ${fmtDate(rd.finishedAt)}` : ''}
@@ -340,6 +531,9 @@ export const TournamentDetailPage: React.FC = () => {
                             <code style={{ fontSize: 10, color: 'var(--text-dim)' }}>{tbl.tableId}</code>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <span className={`badge ${tbl.status === 'COMPLETED' ? 'badge-emerald' : 'badge-amber'}`} style={{ fontSize: 10 }}>
+                              {tbl.status === 'COMPLETED' ? 'Ended' : 'Playing'}
+                            </span>
                             {tbl.winnerName && (
                               <span className="badge badge-amber" style={{ fontSize: 10 }}>
                                 🏆 {tbl.winnerName}
@@ -373,12 +567,14 @@ export const TournamentDetailPage: React.FC = () => {
                                     <div style={{ fontWeight: 600 }}>{p.displayName}</div>
                                     <div style={{ fontSize: 10, color: 'var(--text-dim)' }}>{p.playerId}</div>
                                   </td>
-                                  <td style={{ fontFamily: 'var(--font-mono)', fontWeight: 700 }}>{p.finalScore}</td>
+                                  <td style={{ fontFamily: 'var(--font-mono)', fontWeight: 700 }}>
+                                    {tournament.variant === 'POINTS_13' ? `${p.finalScore} pts` : `${p.chipBalance ?? p.finalScore} chips`}
+                                  </td>
                                   <td>
                                     {p.won ? (
                                       <span className="badge badge-amber">🏆 Winner</span>
                                     ) : p.qualified ? (
-                                      <span className="badge badge-emerald">✓ Qualified</span>
+                                      <span className="badge badge-emerald">✓ Eligible</span>
                                     ) : (
                                       <span className="badge badge-dim">{p.status}</span>
                                     )}
@@ -391,6 +587,23 @@ export const TournamentDetailPage: React.FC = () => {
                       </div>
                     ))}
                   </div>
+
+                  {((rd.winners && rd.winners.length > 0) || (rd.eligiblePlayers && rd.eligiblePlayers.length > 0)) && (
+                    <div style={{ padding: '10px 14px', borderTop: '1px solid var(--border-subtle)', background: 'rgba(0,0,0,0.18)', display: 'flex', flexWrap: 'wrap', gap: 16, fontSize: 12 }}>
+                      {rd.winners && rd.winners.length > 0 && (
+                        <div>
+                          <strong style={{ color: 'var(--accent-gold)' }}>Table Winners ({rd.winners.length}):</strong>{' '}
+                          {rd.winners.map((w) => `${w.displayName} (${w.playerId})`).join(', ')}
+                        </div>
+                      )}
+                      {rd.eligiblePlayers && rd.eligiblePlayers.length > 0 && (
+                        <div>
+                          <strong style={{ color: 'var(--accent-emerald)' }}>Eligible for Round {rd.roundNumber + 1} ({rd.eligiblePlayers.length}):</strong>{' '}
+                          {rd.eligiblePlayers.map((ep) => `${ep.displayName}${ep.isTableWinner ? ' 🏆' : ' (WC)'}`).join(', ')}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })

@@ -29,6 +29,8 @@ class GameSocketClient {
   private recoveryAttempts = 0;
   private leaveAckResolvers: Array<() => void> = [];
   private leaveInProgress = false;
+  private lastSentJoinTableId: string | null = null;
+  private lastSentJoinAt = 0;
 
   private url: string;
   /** Node that owns the current table, from a REDIRECT; cleared when the player leaves the table. */
@@ -124,6 +126,32 @@ class GameSocketClient {
     if (!gameState) {
       this.scheduleResumeJoinRetry();
     }
+  }
+
+  /** Transitions to a newly assigned table (e.g. next tournament round), reconnecting if WS dropped. */
+  public joinNextTournamentTable(): void {
+    const { tableId } = useGameStore.getState();
+    if (!tableId) return;
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      const now = Date.now();
+      if (this.lastSentJoinTableId === tableId && now - this.lastSentJoinAt < 600) {
+        if (!useGameStore.getState().gameState) {
+          this.scheduleResumeJoinRetry();
+        }
+        return;
+      }
+      this.lastSentJoinTableId = tableId;
+      this.lastSentJoinAt = now;
+      this.clearResumeJoinTimer();
+      this.clearRecoveryTimer();
+      this.joinTable(0);
+      this.scheduleResumeJoinRetry();
+      return;
+    }
+    this.clearResumeJoinTimer();
+    this.clearRecoveryTimer();
+    this.connect();
+    this.scheduleResumeJoinRetry();
   }
 
   public disconnect(): void {

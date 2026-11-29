@@ -21,7 +21,9 @@ export interface ITournamentRound {
   roundNumber: number;         // 1, 2, 3 …
   tableIds: string[];          // game-service tableIds for each table
   qualifiedPlayerIds: string[]; // who advanced from this round
+  tableOutcomes?: Record<string, any>;
   status: 'PENDING' | 'RUNNING' | 'DONE';
+  hostNodeId?: string;
   startedAt?: Date;
   finishedAt?: Date;
 }
@@ -48,7 +50,10 @@ export interface ITournament extends Document {
   registrationEndsAt: Date;
   startsAt: Date;
   status: TournamentStatus;
+  startingClaimedAt?: Date;
   operatorScope: string;       // 'ALL' or specific operatorId
+  registeredCount?: number;
+  checkedInCount?: number;
   registrations: ITournamentRegistration[];
   rounds: ITournamentRound[];
   finalRankings: Array<{ rank: number; playerId: string; displayName: string; prizeRs: number }>;
@@ -56,6 +61,12 @@ export interface ITournament extends Document {
   platformProfitRs: number;    // grossPoolRs - fixedPrizeRs (can be negative if overlay)
   createdByAdminId: string;
   cancelledReason?: string;
+  awaitingNextRoundSchedule?: boolean;
+  pendingRoundNumber?: number | null;
+  pendingRoundPlayerIds?: string[];
+  nextRoundScheduledAt?: Date | null;
+  nextRoundScheduledByAdminId?: string | null;
+  nextRoundNotificationSentAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -82,7 +93,9 @@ const RoundSchema = new Schema<ITournamentRound>(
     roundNumber: { type: Number, required: true },
     tableIds: { type: [String], default: [] },
     qualifiedPlayerIds: { type: [String], default: [] },
+    tableOutcomes: { type: Schema.Types.Mixed, default: {} },
     status: { type: String, enum: ['PENDING', 'RUNNING', 'DONE'], default: 'PENDING' },
+    hostNodeId: String,
     startedAt: Date,
     finishedAt: Date,
   },
@@ -122,7 +135,10 @@ const TournamentSchema = new Schema<ITournament>(
       default: 'DRAFT',
       index: true,
     },
+    startingClaimedAt: { type: Date },
     operatorScope: { type: String, default: 'ALL' },
+    registeredCount: { type: Number, default: 0 },
+    checkedInCount: { type: Number, default: 0 },
     registrations: { type: [RegistrationSchema], default: [] },
     rounds: { type: [RoundSchema], default: [] },
     finalRankings: { type: [FinalRankingSchema], default: [] },
@@ -130,6 +146,12 @@ const TournamentSchema = new Schema<ITournament>(
     platformProfitRs: { type: Number, default: 0 },
     createdByAdminId: { type: String, default: '' },
     cancelledReason: String,
+    awaitingNextRoundSchedule: { type: Boolean, default: false },
+    pendingRoundNumber: { type: Number, default: null },
+    pendingRoundPlayerIds: { type: [String], default: [] },
+    nextRoundScheduledAt: { type: Date, default: null },
+    nextRoundScheduledByAdminId: { type: String, default: null },
+    nextRoundNotificationSentAt: { type: Date, default: null },
   },
   { collection: 'tournaments', timestamps: true }
 );

@@ -4,6 +4,7 @@ import { socketClient } from '../websocket/GameSocketClient';
 import { InsufficientBalanceModal, type InsufficientBalanceInfo } from './InsufficientBalanceModal';
 import { PrivateRoomLobby } from './PrivateRoomLobby';
 import { HistoryPage, type HistoryVariantFilter } from './HistoryPage';
+import { NotificationsPage } from './NotificationsPage';
 import {
   Coins,
   Play,
@@ -19,6 +20,7 @@ import {
   RotateCw,
   Menu,
   History,
+  Bell,
   Volume2,
   VolumeX,
   Maximize2,
@@ -165,13 +167,40 @@ export const LobbyScreen: React.FC = () => {
     setIsEditingName(false);
   };
 
-  // 3-PAGE FLOW: Page 1 = 'SELECT_VARIANT', Page 2 = 'CONFIGURE_TABLE', Page 3 = 'HISTORY'
-  const [currentPage, setCurrentPage] = useState<'SELECT_VARIANT' | 'CONFIGURE_TABLE' | 'HISTORY'>('SELECT_VARIANT');
+  // 4-PAGE FLOW: 'SELECT_VARIANT', 'CONFIGURE_TABLE', 'HISTORY', 'NOTIFICATIONS'
+  const [currentPage, setCurrentPage] = useState<'SELECT_VARIANT' | 'CONFIGURE_TABLE' | 'HISTORY' | 'NOTIFICATIONS'>('SELECT_VARIANT');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [unreadNotifCount, setUnreadNotifCount] = useState(0);
   const [soundMuted, setSoundMuted] = useState(() => soundEngine.isMuted());
   const [isFullscreen, setIsFullscreen] = useState(
     () => typeof document !== 'undefined' && Boolean(document.fullscreenElement)
   );
+
+  useEffect(() => {
+    let active = true;
+    const pollUnread = async () => {
+      if (!playerId) {
+        if (active) setUnreadNotifCount(0);
+        return;
+      }
+      try {
+        const res = await authFetch(`${getApiBaseUrl()}/api/notifications/unread-count?playerId=${encodeURIComponent(playerId)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (active && data.success) {
+          setUnreadNotifCount(Number(data.unreadCount ?? 0));
+        }
+      } catch {
+        // silent poll
+      }
+    };
+    void pollUnread();
+    const id = window.setInterval(() => void pollUnread(), 12000);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
+  }, [playerId]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -534,7 +563,7 @@ export const LobbyScreen: React.FC = () => {
       hideFloatingBadge={currentPage === 'CONFIGURE_TABLE' || inWaitingLobby}
     >
     <div
-      className={`lobby-frame${currentPage === 'CONFIGURE_TABLE' ? ' lobby-frame--stake' : inWaitingLobby || currentPage === 'HISTORY' ? ' lobby-frame--waiting' : ''}`}
+      className={`lobby-frame${currentPage === 'CONFIGURE_TABLE' ? ' lobby-frame--stake' : inWaitingLobby || currentPage === 'HISTORY' || currentPage === 'NOTIFICATIONS' ? ' lobby-frame--waiting' : ''}`}
       style={{ color: '#f8fafc' }}
     >
       {/* Top Header Bar */}
@@ -542,9 +571,9 @@ export const LobbyScreen: React.FC = () => {
         <div
           className="lobby-brand"
           title="Royal Rummy"
-          style={{ cursor: currentPage === 'HISTORY' ? 'pointer' : undefined }}
+          style={{ cursor: currentPage === 'HISTORY' || currentPage === 'NOTIFICATIONS' ? 'pointer' : undefined }}
           onClick={() => {
-            if (currentPage === 'HISTORY') {
+            if (currentPage === 'HISTORY' || currentPage === 'NOTIFICATIONS') {
               soundEngine.play('click');
               setCurrentPage('SELECT_VARIANT');
             }
@@ -563,6 +592,26 @@ export const LobbyScreen: React.FC = () => {
             <Coins size={14} />
             <span>{formatCurrencySymbol(currency)} {(walletBalance ?? 0).toLocaleString()}</span>
           </div>
+
+          <button
+            type="button"
+            id="btn-lobby-notifications"
+            className={`lobby-icon-btn lobby-notif-btn${currentPage === 'NOTIFICATIONS' ? ' active' : ''}`}
+            title="Notifications"
+            aria-label={unreadNotifCount > 0 ? `Notifications (${unreadNotifCount} unread)` : 'Notifications'}
+            onClick={() => {
+              soundEngine.play('click');
+              setMenuOpen(false);
+              setCurrentPage((prev) => (prev === 'NOTIFICATIONS' ? 'SELECT_VARIANT' : 'NOTIFICATIONS'));
+            }}
+          >
+            <Bell size={18} strokeWidth={2.2} />
+            {unreadNotifCount > 0 && (
+              <span className="lobby-notif-badge">
+                {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
+              </span>
+            )}
+          </button>
 
           {closeUrl && (
             <button
@@ -605,7 +654,7 @@ export const LobbyScreen: React.FC = () => {
 
       {/* Main Container */}
       <main
-        className={`lobby-main${currentPage === 'SELECT_VARIANT' && !inWaitingLobby ? ' lobby-main--variants' : currentPage === 'HISTORY' ? ' lobby-main--history' : ''}`}
+        className={`lobby-main${currentPage === 'SELECT_VARIANT' && !inWaitingLobby ? ' lobby-main--variants' : currentPage === 'HISTORY' || currentPage === 'NOTIFICATIONS' ? ' lobby-main--history' : ''}`}
       >
         {rematchNotice && isMatchmaking && (
           <div
@@ -1145,6 +1194,13 @@ export const LobbyScreen: React.FC = () => {
             ] satisfies HistoryVariantFilter[])}
           />
         )}
+
+        {currentPage === 'NOTIFICATIONS' && (
+          <NotificationsPage
+            onBack={() => setCurrentPage('SELECT_VARIANT')}
+            onUnreadChange={setUnreadNotifCount}
+          />
+        )}
       </main>
 
       {/* Matchmaking Overlay — Step 2 stake-card style */}
@@ -1412,6 +1468,23 @@ export const LobbyScreen: React.FC = () => {
               >
                 <History size={16} />
                 <span>History</span>
+              </button>
+
+              <button
+                type="button"
+                id="btn-menu-notifications"
+                className={`lobby-drawer-item${currentPage === 'NOTIFICATIONS' ? ' active' : ''}`}
+                onClick={() => {
+                  soundEngine.play('click');
+                  setCurrentPage('NOTIFICATIONS');
+                  setMenuOpen(false);
+                }}
+              >
+                <Bell size={16} />
+                <span>Notifications</span>
+                {unreadNotifCount > 0 && (
+                  <span className="lobby-drawer-pill">{unreadNotifCount}</span>
+                )}
               </button>
 
               <button

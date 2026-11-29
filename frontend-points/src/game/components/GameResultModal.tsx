@@ -305,12 +305,13 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
     groups: myVisualGroups,
     lastKnownHand,
     lastGameConfig,
-    setSession,
+    switchTableSession,
     setWalletBalance,
     setAutoMatchmakePending,
     setLastGameConfig,
     clearSelection,
   } = useGameStore();
+  const switchingTableRef = React.useRef<string | null>(null);
 
   const [trnResult, setTrnResult] = useState<{
     tournamentId: string;
@@ -323,7 +324,11 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
     finishedTables?: number;
     totalTablesInRound?: number;
     roundDone: boolean;
+    isTableWinner?: boolean;
     qualified: boolean;
+    awaitingNextRoundSchedule?: boolean;
+    pendingRoundNumber?: number | null;
+    nextRoundScheduledAt?: string | null;
     nextTableId: string | null;
     finalRankings: Array<{ rank: number; playerId: string; displayName: string; prizeRs: number }>;
     myRank: number | null;
@@ -381,10 +386,11 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
         setTrnResult(data);
 
         // If player qualified and next round table is ready, auto-seat into next round
-        if (data.nextTableId && data.nextTableId !== tableId) {
+        if (data.nextTableId && data.nextTableId !== tableId && switchingTableRef.current !== data.nextTableId) {
+          switchingTableRef.current = data.nextTableId;
           soundEngine.play('deal');
-          setSession(data.nextTableId, playerId, displayName || playerId);
-          socketClient.joinTable(0);
+          switchTableSession(data.nextTableId);
+          socketClient.joinNextTournamentTable();
           return;
         }
 
@@ -402,12 +408,12 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
     };
 
     pollTournament();
-    const id = setInterval(pollTournament, 2500);
+    const id = setInterval(pollTournament, 1500);
     return () => {
       cancelled = true;
       clearInterval(id);
     };
-  }, [isOpen, isScheduledTournament, isIntermediateDeal, tableId, playerId, displayName, setSession, setWalletBalance]);
+  }, [isOpen, isScheduledTournament, isIntermediateDeal, tableId, playerId, switchTableSession, setWalletBalance]);
 
   useEffect(() => {
     if (!isOpen || !isCompleted) return;
@@ -689,8 +695,20 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
       ? `ROOM #${privateRoomCode || 'PRIVATE'} · ${variantDisplayName.toUpperCase()} · ${allPlayers.length} PLAYERS`
       : `${variantDisplayName.toUpperCase()} · ${allPlayers.length} PLAYERS`;
 
+  const isRoundTableWin = Boolean(gameState.tournamentWinnerId === playerId || trnResult?.isTableWinner);
+  const isRoundAdvancing = Boolean(isRoundTableWin || trnResult?.qualified);
+  const isRoundSettled = Boolean(trnResult?.roundDone || trnResult?.awaitingNextRoundSchedule);
+  const isRoundEliminated = Boolean(isRoundSettled && !trnResult?.qualified);
+  const pendingRoundNum = trnResult?.pendingRoundNumber ?? ((trnResult?.roundNumber ?? 1) + 1);
+  const scheduledRoundTime = (() => {
+    if (!trnResult?.nextRoundScheduledAt) return '';
+    const d = new Date(trnResult.nextRoundScheduledAt);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  })();
+
   const heroPositive = Boolean(
-    (isScheduledTournament && trnResult && !trnResult.isFinalTable && trnResult.status !== 'COMPLETED' && (gameState.tournamentWinnerId === playerId || trnResult.qualified)) ||
+    (isScheduledTournament && trnResult && !trnResult.isFinalTable && trnResult.status !== 'COMPLETED' && isRoundAdvancing && !isRoundEliminated) ||
     (isScheduledTournament && trnResult?.status === 'COMPLETED' && (trnResult.myPrizeRs ?? 0) > 0) ||
     (isTournamentWinner && !isScheduledTournament && gameState.tournamentWinnerId === playerId) ||
     (!isTournamentWinner && isWinner)
@@ -725,29 +743,42 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
         : 'Tournament hand completed. Review scores below.');
 
   const heroTitle = isScheduledTournament && isTournamentWinner && trnResult && !trnResult.isFinalTable && trnResult.status !== 'COMPLETED'
-    ? (gameState.tournamentWinnerId === playerId || trnResult.qualified
-      ? 'Qualified for Next Round!'
-      : trnResult.roundDone
-        ? 'Eliminated from Tournament'
+    ? (isRoundEliminated
+      ? 'You Lose — Better Luck Next Tournament'
+      : isRoundAdvancing
+        ? 'You Are Eligible for Next Round!'
         : `Round ${trnResult.roundNumber} Complete`)
     : isScheduledTournament && trnResult?.status === 'COMPLETED'
-      ? ((trnResult.myPrizeRs ?? 0) > 0 ? `You Won ${trnResult.title}!` : `${trnResult.title} — Tournament Ended`)
+      ? ((trnResult.myPrizeRs ?? 0) > 0 ? `You Won ${trnResult.title}!` : 'You Lose — Better Luck Next Tournament')
       : isTournamentWinner
         ? trnFinalHeroTitle
         : isIntermediateDeal
           ? (isWinner ? `You Won Deal ${dealNum}!` : `${winnerName} Won Deal ${dealNum}`)
           : (isWinner ? 'You Won the Hand!' : `${winnerName} Won the Hand`);
 
+  const allRoundTablesDone = Boolean(
+    trnResult && (trnResult.finishedTables ?? 0) >= Math.max(1, trnResult.totalTablesInRound ?? 1)
+  );
+  const nextRoundNum = (trnResult?.roundNumber ?? 1) + 1;
+
   const heroSubtitle = isScheduledTournament && isTournamentWinner && trnResult && !trnResult.isFinalTable && trnResult.status !== 'COMPLETED'
-    ? (gameState.tournamentWinnerId === playerId || trnResult.qualified
-      ? `You won your table! Waiting for other tables to finish (${trnResult.finishedTables ?? 1}/${trnResult.totalTablesInRound ?? 1})…`
-      : trnResult.roundDone
-        ? 'You are not eligible for the next round. Better luck next time!'
-        : `Checking qualification across remaining tables (${trnResult.finishedTables ?? 1}/${trnResult.totalTablesInRound ?? 1})…`)
+    ? (trnResult.nextTableId
+      ? `Qualified! Joining Round ${nextRoundNum} table automatically…`
+      : isRoundEliminated
+        ? 'You lose — better luck next tournament. You will not advance to the next round.'
+        : isRoundAdvancing
+          ? (scheduledRoundTime
+            ? `You are eligible for Round ${pendingRoundNum}! Next round is scheduled for ${scheduledRoundTime} — check Notifications for updates.`
+            : (isRoundSettled || allRoundTablesDone)
+              ? `Congratulations! You won and are eligible for Round ${pendingRoundNum}. You will receive a notification when Admin schedules the next round.`
+              : `You won your table and are eligible for Next Round! Waiting for other tables to finish (${trnResult.finishedTables ?? 1}/${trnResult.totalTablesInRound ?? 1}). You will receive a notification when Round ${nextRoundNum} is scheduled.`)
+          : (allRoundTablesDone
+            ? `All tables finished! Checking Round ${trnResult.roundNumber} qualifiers…`
+            : `Table finished. Checking qualifiers across remaining tables (${trnResult.finishedTables ?? 1}/${trnResult.totalTablesInRound ?? 1})…`))
     : isScheduledTournament && trnResult?.status === 'COMPLETED'
       ? ((trnResult.myPrizeRs ?? 0) > 0
         ? `Congratulations! You are the Tournament Champion — ₹ ${formatAmount(Number(trnResult.myPrizeRs))} has been credited to your wallet!`
-        : `You finished Rank #${trnResult.myRank ?? '-'} in ${trnResult.title}. Better luck next time!`)
+        : `You finished Rank #${trnResult.myRank ?? '-'} in ${trnResult.title}. You lose — better luck next tournament!`)
       : isTournamentWinner
         ? trnFinalHeroSub
         : isIntermediateDeal
@@ -1059,14 +1090,24 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
                   <div className="his-stat">
                     <span className="his-stat-label">Round Status</span>
                     <strong
-                      className={`his-stat-value ${trnResult?.roundDone
-                        ? (trnResult.qualified ? 'his-tx-amount--credit' : 'his-tx-amount--debit')
-                        : 'his-stat-value--gold'
+                      className={`his-stat-value ${isRoundEliminated
+                        ? 'his-tx-amount--debit'
+                        : isRoundAdvancing
+                          ? 'his-tx-amount--credit'
+                          : 'his-stat-value--gold'
                         }`}
                     >
-                      {trnResult?.roundDone
-                        ? (trnResult.qualified ? 'Qualified' : 'Eliminated')
-                        : 'Checking…'}
+                      {trnResult?.nextTableId
+                        ? `Starting R${nextRoundNum}…`
+                        : isRoundEliminated
+                          ? 'Eliminated'
+                          : scheduledRoundTime
+                            ? `R${pendingRoundNum} @ ${scheduledRoundTime}`
+                            : (isRoundSettled || allRoundTablesDone) && isRoundAdvancing
+                              ? 'Eligible · Awaiting Schedule'
+                              : isRoundAdvancing
+                                ? 'Eligible · Waiting Tables'
+                                : 'Checking…'}
                     </strong>
                   </div>
                 </>

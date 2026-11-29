@@ -73,8 +73,21 @@ public class GameDocument {
             int finalScore,
             String status,
             boolean isBot,
-            boolean won
-    ) {}
+            boolean won,
+            Long chipBalance
+    ) {
+        public PlayerSnapshot(
+                String playerId,
+                String displayName,
+                int seatIndex,
+                int finalScore,
+                String status,
+                boolean isBot,
+                boolean won
+        ) {
+            this(playerId, displayName, seatIndex, finalScore, status, isBot, won, null);
+        }
+    }
 
     public String getGameId() { return gameId; }
     public void setGameId(String gameId) { this.gameId = gameId; }

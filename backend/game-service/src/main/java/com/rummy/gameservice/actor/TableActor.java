@@ -85,9 +85,14 @@ public final class TableActor {
     private ScheduledFuture<?> nextDealFuture;
     private Integer nextDealCountdown = null;
     private Instant nextDealScheduledAt = null;
-    private String tournamentWinnerId = null;
+    private volatile String tournamentWinnerId = null;
     private final Set<String> tiedWinnerIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private volatile boolean tournamentResultRecorded;
+    private volatile java.util.function.Consumer<String> tournamentTableFinishedListener;
+    private final java.util.concurrent.atomic.AtomicBoolean tournamentFinishNotified = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private boolean tournamentAutoStart;
+    private ScheduledFuture<?> tournamentStartFuture;
+    private boolean tournamentFastStartArmed;
     private int effectiveTotalDeals;
     private final Set<String> voluntaryAbandoners = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private ScheduledFuture<?> abandonedBotsFuture;
@@ -219,7 +224,11 @@ public final class TableActor {
         }
 
         if (state.getStatus() == GameStatus.WAITING_FOR_PLAYERS) {
-            checkAndScheduleAutoBotFallback();
+            if (tournamentAutoStart) {
+                maybeFastStartTournamentTable();
+            } else {
+                checkAndScheduleAutoBotFallback();
+            }
         }
     }
 
@@ -966,7 +975,9 @@ public final class TableActor {
 
         // 5. Update auto-bot fallback timer when in WAITING_FOR_PLAYERS
         if (state.getStatus() == GameStatus.WAITING_FOR_PLAYERS) {
-            checkAndScheduleAutoBotFallback();
+            if (!tournamentAutoStart) {
+                checkAndScheduleAutoBotFallback();
+            }
         } else {
             cancelAutoBotFallback();
         }
@@ -1440,6 +1451,116 @@ public final class TableActor {
         this.tournamentResultRecorded = true;
     }
 
+    public void setTournamentTableFinishedListener(java.util.function.Consumer<String> listener) {
+        this.tournamentTableFinishedListener = listener;
+    }
+
+    public synchronized boolean isTournamentAutoStart() {
+        return tournamentAutoStart;
+    }
+
+    /**
+     * Arms server-managed auto-start for a tournament table: starts immediately (~400ms) once
+     * every seated human has an open socket, or after {@code maxWaitSeconds} if anyone is offline.
+     */
+    public synchronized void armTournamentStart(int maxWaitSeconds) {
+        this.tournamentAutoStart = true;
+        if (destroyed || frozen || state.getStatus() != GameStatus.WAITING_FOR_PLAYERS || state.getPlayers().size() < 2) {
+            return;
+        }
+        if (allTournamentHumansConnected()) {
+            maybeFastStartTournamentTable();
+            return;
+        }
+        long delayMs = Math.max(250L, maxWaitSeconds * 1000L);
+        scheduleTournamentStartDelayMillis(delayMs);
+    }
+
+    private boolean allTournamentHumansConnected() {
+        boolean anyHuman = false;
+        for (PlayerState p : state.getPlayers()) {
+            if (!p.isBot()) {
+                anyHuman = true;
+                WebSocketSession s = sessions.get(p.getPlayerId());
+                if (s == null || !s.isOpen()) {
+                    return false;
+                }
+            }
+        }
+        return anyHuman;
+    }
+
+    private void maybeFastStartTournamentTable() {
+        if (!tournamentAutoStart || tournamentFastStartArmed || destroyed || frozen
+                || state.getStatus() != GameStatus.WAITING_FOR_PLAYERS || state.getPlayers().size() < 2) {
+            return;
+        }
+        if (!allTournamentHumansConnected()) {
+            return;
+        }
+        tournamentFastStartArmed = true;
+        scheduleTournamentStartDelayMillis(400L);
+    }
+
+    private void scheduleTournamentStartDelayMillis(long delayMs) {
+        if (tournamentStartFuture != null && !tournamentStartFuture.isDone()) {
+            tournamentStartFuture.cancel(false);
+        }
+        tournamentStartFuture = scheduler.schedule(() -> {
+            synchronized (TableActor.this) {
+                startTournamentTableIfReady();
+            }
+        }, delayMs, TimeUnit.MILLISECONDS);
+    }
+
+    private synchronized void startTournamentTableIfReady() {
+        if (destroyed || frozen || state.getStatus() != GameStatus.WAITING_FOR_PLAYERS) {
+            return;
+        }
+        if (state.getPlayers().size() < 2) {
+            return;
+        }
+        Instant now = Instant.now();
+        for (PlayerState p : new ArrayList<>(state.getPlayers())) {
+            if (p.getStatus() != PlayerStatus.READY && p.getStatus() != PlayerStatus.ELIMINATED) {
+                processCommand(new ReadyCommand(
+                        UUID.randomUUID().toString(),
+                        state.getGameId(),
+                        p.getPlayerId(),
+                        now
+                ), "TRN_AUTO_READY");
+            }
+        }
+        String starterId = state.getPlayers().get(0).getPlayerId();
+        EngineResult res = processCommand(new StartGameCommand(
+                UUID.randomUUID().toString(),
+                state.getGameId(),
+                starterId,
+                now
+        ), "TRN_AUTO_START");
+        if (res.isSuccess()) {
+            log.info("[TableActor:{}] Auto-started tournament table with {} players", tableId, state.getPlayers().size());
+        }
+    }
+
+    private void notifyTournamentTableFinishedIfNeeded() {
+        if (tableId == null || !tableId.startsWith("TBL_TRN_") || tournamentWinnerId == null) {
+            return;
+        }
+        java.util.function.Consumer<String> listener = this.tournamentTableFinishedListener;
+        if (listener == null || !tournamentFinishNotified.compareAndSet(false, true)) {
+            return;
+        }
+        String finishedTableId = this.tableId;
+        vThreadExecutor.submit(() -> {
+            try {
+                listener.accept(finishedTableId);
+            } catch (Exception e) {
+                log.warn("[TableActor:{}] Tournament completion callback failed: {}", finishedTableId, e.getMessage());
+            }
+        });
+    }
+
     /** Ends the match and queues its payout; players get {@code GAME_SETTLEMENT} once it is paid. */
     private void settleMatchWallet(String winnerId, Map<String, Integer> finalScores, String requestId) {
         settleMatchWallet(winnerId, finalScores, requestId, null);
@@ -1449,6 +1570,7 @@ public final class TableActor {
                                    Map<String, Integer> splitDrops) {
         matchFinishedAt = Instant.now();
         mutations++;
+        notifyTournamentTableFinishedIfNeeded();
         if (walletService == null || stakeTier <= 0 || settlements == null) {
             return;
         }
@@ -1687,6 +1809,9 @@ public final class TableActor {
     public synchronized void handleVoluntaryLeave(String playerId, String reqId) {
         if (frozen) {
             sendErrorToPlayer(playerId, "TABLE_RECOVERING", "Your game is moving to another server; leave again in a moment.", reqId);
+            return;
+        }
+        if (state.getStatus() == GameStatus.COMPLETED && (tournamentWinnerId != null || matchFinishedAt != null)) {
             return;
         }
         voluntaryAbandoners.add(playerId);
@@ -2162,6 +2287,9 @@ public final class TableActor {
         }
         if (nextDealFuture != null) {
             nextDealFuture.cancel(true);
+        }
+        if (tournamentStartFuture != null) {
+            tournamentStartFuture.cancel(true);
         }
         cancelAutoBotFallback();
         cancelAbandonedBotsWindDown();

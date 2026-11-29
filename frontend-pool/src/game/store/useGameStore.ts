@@ -51,6 +51,7 @@ interface GameStoreState {
   setSessionInvalidInfo: (info: SessionInvalidDetail | null) => void;
   setConnectionStatus: (status: 'DISCONNECTED' | 'CONNECTING' | 'CONNECTED' | 'RECONNECTING') => void;
   setSession: (tableId: string, playerId: string, displayName: string) => void;
+  switchTableSession: (tableId: string) => void;
   setDisplayName: (displayName: string) => void;
   setAvatarId: (avatarId: string) => void;
   setHasJoinedTable: (joined: boolean) => void;
@@ -235,6 +236,26 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const { lastGameConfig } = get();
     persistActiveSession({ tableId, playerId, displayName, lastGameConfig });
     set({ tableId, playerId, displayName });
+  },
+
+  switchTableSession: (nextTableId) => {
+    const { playerId, displayName, lastGameConfig } = get();
+    clearPersistedCardGroups();
+    persistActiveSession({ tableId: nextTableId, playerId, displayName, lastGameConfig });
+    set({
+      tableId: nextTableId,
+      hasJoinedTable: true,
+      resumePending: true,
+      dealInProgress: false,
+      gameState: null,
+      gameSettlement: null,
+      groups: [],
+      selectedCardIds: [],
+      isDeclareModalOpen: false,
+      errorMessage: null,
+      lastEventMessage: null,
+      lastKnownHand: [],
+    });
   },
 
   setDisplayName: (displayName) => {

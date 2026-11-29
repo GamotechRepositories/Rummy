@@ -28,7 +28,9 @@ interface Tournament {
   platformProfitRs: number;
   minPlayers: number;
   maxPlayers: number;
-  registered?: number; // from registrations.length
+  registered?: number; // from registeredCount / registrations.length
+  registeredCount?: number;
+  checkedInCount?: number;
   registrations?: { playerId: string }[];
   startsAt: string;
   registrationStartsAt: string;
@@ -36,6 +38,9 @@ interface Tournament {
   status: string;
   operatorScope: string;
   cancelledReason?: string;
+  awaitingNextRoundSchedule?: boolean;
+  pendingRoundNumber?: number | null;
+  nextRoundScheduledAt?: string | null;
   finalRankings?: { rank: number; playerId: string; displayName: string; prizeRs: number }[];
 }
 
@@ -156,7 +161,7 @@ export const TournamentManagementPage: React.FC<{ variant?: TournamentVariant }>
         .filter((t: Tournament) => (t.variant || 'DEALS_3') === variant)
         .map((t: Tournament) => ({
           ...t,
-          registered: t.registrations?.length ?? 0,
+          registered: t.registeredCount ?? t.registered ?? t.registrations?.length ?? 0,
         }));
       setTournaments(list);
     } catch {
@@ -257,11 +262,11 @@ export const TournamentManagementPage: React.FC<{ variant?: TournamentVariant }>
   const activeCount = tournaments.filter((t) => ['REGISTERING', 'STARTING', 'RUNNING'].includes(t.status)).length;
   const totalCollected = tournaments
     .filter((t) => t.status !== 'CANCELLED')
-    .reduce((sum, t) => sum + ((t.registrations?.length ?? t.registered ?? 0) * t.entryFeeRs), 0);
+    .reduce((sum, t) => sum + ((t.registeredCount ?? t.registered ?? t.registrations?.length ?? 0) * t.entryFeeRs), 0);
   const totalNetProfit = tournaments
     .filter((t) => t.status !== 'CANCELLED')
     .reduce((sum, t) => {
-      const col = (t.registrations?.length ?? t.registered ?? 0) * t.entryFeeRs;
+      const col = (t.registeredCount ?? t.registered ?? t.registrations?.length ?? 0) * t.entryFeeRs;
       return sum + (col - (t.fixedPrizeRs ?? 0));
     }, 0);
 
@@ -404,7 +409,7 @@ export const TournamentManagementPage: React.FC<{ variant?: TournamentVariant }>
                 <tbody>
                   {filteredTournaments.map((t) => {
                     const badge = STATUS_BADGE[t.status] ?? { label: t.status, cls: 'badge-dim' };
-                    const regCount = t.registrations?.length ?? t.registered ?? 0;
+                    const regCount = t.registeredCount ?? t.registered ?? t.registrations?.length ?? 0;
                     const collected = regCount * t.entryFeeRs;
                     const profit = collected - (t.fixedPrizeRs ?? 0);
 
@@ -441,7 +446,18 @@ export const TournamentManagementPage: React.FC<{ variant?: TournamentVariant }>
                         <td style={{ fontWeight: 700, color: profit >= 0 ? 'var(--accent-emerald)' : '#f43f5e' }}>
                           {profit >= 0 ? `+₹${profit.toLocaleString()}` : `-₹${Math.abs(profit).toLocaleString()}`}
                         </td>
-                        <td><span className={`badge ${badge.cls}`}>{badge.label}</span></td>
+                        <td>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                            <span className={`badge ${badge.cls}`}>{badge.label}</span>
+                            {t.status === 'RUNNING' && t.awaitingNextRoundSchedule && (
+                              <span className={`badge ${t.nextRoundScheduledAt ? 'badge-emerald' : 'badge-amber'}`} style={{ fontSize: 10 }}>
+                                {t.nextRoundScheduledAt
+                                  ? `R${t.pendingRoundNumber} @ ${fmtDate(t.nextRoundScheduledAt)}`
+                                  : `Schedule R${t.pendingRoundNumber}`}
+                              </span>
+                            )}
+                          </div>
+                        </td>
                         <td>
                           <div style={{ display: 'flex', gap: 4 }}>
                             <button
@@ -694,21 +710,21 @@ export const TournamentManagementPage: React.FC<{ variant?: TournamentVariant }>
                     <StatBox
                       label="Registered"
                       value={
-                        <span style={{ color: (selectedTournament.registrations?.length ?? 0) >= selectedTournament.minPlayers ? 'var(--accent-emerald)' : 'var(--accent-amber)', fontWeight: 700 }}>
-                          {selectedTournament.registrations?.length ?? 0} / {selectedTournament.maxPlayers}
+                        <span style={{ color: (selectedTournament.registeredCount ?? selectedTournament.registered ?? selectedTournament.registrations?.length ?? 0) >= selectedTournament.minPlayers ? 'var(--accent-emerald)' : 'var(--accent-amber)', fontWeight: 700 }}>
+                          {selectedTournament.registeredCount ?? selectedTournament.registered ?? selectedTournament.registrations?.length ?? 0} / {selectedTournament.maxPlayers}
                         </span>
                       }
                     />
                     <StatBox
                       label="Min Players Met?"
                       value={
-                        (selectedTournament.registrations?.length ?? 0) >= selectedTournament.minPlayers
+                        (selectedTournament.registeredCount ?? selectedTournament.registered ?? selectedTournament.registrations?.length ?? 0) >= selectedTournament.minPlayers
                           ? <span style={{ color: 'var(--accent-emerald)' }}>✅ Yes</span>
                           : <span style={{ color: '#f43f5e' }}>❌ No</span>
                       }
                     />
                     {(() => {
-                      const regCount = selectedTournament.registrations?.length ?? 0;
+                      const regCount = selectedTournament.registeredCount ?? selectedTournament.registered ?? selectedTournament.registrations?.length ?? 0;
                       const collected = regCount * selectedTournament.entryFeeRs;
                       const profit = collected - (selectedTournament.fixedPrizeRs ?? 0);
                       return (
@@ -738,7 +754,7 @@ export const TournamentManagementPage: React.FC<{ variant?: TournamentVariant }>
                       onClick={() => handleCancel(selectedTournament.tournamentId)}
                     >
                       <Ban size={14} style={{ marginRight: 6 }} />
-                      Cancel Tournament &amp; Refund All ({selectedTournament.registrations?.length ?? 0})
+                      Cancel Tournament &amp; Refund All ({selectedTournament.registeredCount ?? selectedTournament.registered ?? selectedTournament.registrations?.length ?? 0})
                     </button>
                   )}
 
