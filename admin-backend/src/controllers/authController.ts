@@ -11,16 +11,18 @@ export async function ensureDefaultAdmin(): Promise<void> {
   try {
     const count = await AdminUser.countDocuments();
     if (count === 0) {
+      const username = ENV.ADMIN_DEFAULT_USERNAME.trim().toLowerCase() || 'admin';
+      const rawPassword = ENV.ADMIN_DEFAULT_PASSWORD || 'Admin@12345';
       const salt = await bcrypt.genSalt(10);
-      const hash = await bcrypt.hash('Admin@12345', salt);
+      const hash = await bcrypt.hash(rawPassword, salt);
       await AdminUser.create({
-        username: 'admin',
+        username,
         passwordHash: hash,
         displayName: 'Super Administrator',
         role: 'SUPER_ADMIN',
         isActive: true,
       });
-      console.log('[AdminAuth] Default super admin created: "admin" / "Admin@12345"');
+      console.log(`[AdminAuth] Default super admin created: "${username}"`);
     }
   } catch (err: any) {
     console.error('[AdminAuth] Error seeding default admin:', err.message);
@@ -58,7 +60,7 @@ export async function login(req: Request, res: Response): Promise<void> {
         displayName: user.displayName,
       },
       ENV.JWT_SECRET,
-      { expiresIn: '24h' }
+      { expiresIn: ENV.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] }
     );
 
     await AuditLog.create({

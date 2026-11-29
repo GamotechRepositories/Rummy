@@ -6,8 +6,35 @@ import { ensureDefaultAdmin } from './controllers/authController';
 import adminRoutes from './routes/adminRoutes';
 
 const app = express();
+app.set('trust proxy', 1);
 
-app.use(cors({ origin: true, credentials: true }));
+const allowedOrigins = ENV.CORS_ORIGINS
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes('*')) {
+        return callback(null, true);
+      }
+      const allowed = allowedOrigins.some((pattern) => {
+        if (pattern === origin) return true;
+        if (pattern.includes('*')) {
+          const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+          return new RegExp(`^${escaped}$`, 'i').test(origin);
+        }
+        return false;
+      });
+      if (allowed) {
+        return callback(null, true);
+      }
+      return callback(new Error(`Origin ${origin} not allowed by Admin CORS`));
+    },
+    credentials: true,
+  })
+);
 app.use(express.json());
 
 // API health check
