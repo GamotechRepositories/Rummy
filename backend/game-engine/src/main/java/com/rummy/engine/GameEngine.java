@@ -191,6 +191,8 @@ public final class GameEngine {
 
         TurnState turn = TurnState.startTurn(1, firstPlayer.getPlayerId(), cmd.timestamp(), firstTurnTimeout);
         state.setTurnState(turn);
+        state.setDealStartedAt(cmd.timestamp());
+        state.setDealDurationMs(dealDurationMs);
         state.setStatus(GameStatus.IN_PROGRESS);
 
         long seq = state.nextSequence();

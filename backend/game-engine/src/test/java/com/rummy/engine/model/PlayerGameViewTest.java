@@ -91,4 +91,25 @@ class PlayerGameViewTest {
         assertThat(viewP2.opponents().get(0).hand()).containsExactly(c1);
         assertThat(viewP2.winningGroups()).hasSize(1);
     }
+
+    @Test
+    @DisplayName("PlayerGameView reports server dealElapsedMs and dealDurationMs so late viewers skip replay")
+    void testDealTimingExposure() {
+        PlayerState p1 = new PlayerState("P1", "Alice", 0, false);
+        PlayerState p2 = new PlayerState("P2", "Bob", 1, false);
+        Deck deck = Deck.createStandard13CardDeck();
+        GameState state = new GameState("G_TIMING", "T_TIMING", "POINTS_13", "1.0.0", List.of(p1, p2), deck);
+        state.setStatus(GameStatus.IN_PROGRESS);
+        state.setDealStartedAt(Instant.now().minusSeconds(6));
+        state.setDealDurationMs(3740L);
+        state.setTurnState(TurnState.startTurn(1, "P1", state.getDealStartedAt(), 34));
+
+        PlayerGameView lateView = PlayerGameView.from(state, "P2");
+        assertThat(lateView.dealDurationMs()).isEqualTo(3740L);
+        assertThat(lateView.dealElapsedMs()).isGreaterThanOrEqualTo(5500L);
+
+        state.setDealStartedAt(Instant.now());
+        PlayerGameView freshView = PlayerGameView.from(state, "P1");
+        assertThat(freshView.dealElapsedMs()).isLessThan(1500L);
+    }
 }

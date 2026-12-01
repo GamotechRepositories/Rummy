@@ -45,6 +45,10 @@ class PrivateRoomVariantFilterTest {
                         String code = (String) args[0];
                         return store.stream().filter(d -> code.equals(d.getRoomCode())).findFirst();
                     }
+                    if ("findByTableId".equals(name)) {
+                        String tableId = (String) args[0];
+                        return store.stream().filter(d -> tableId.equals(d.getTableId())).findFirst();
+                    }
                     if ("findByStatusIn".equals(name)) {
                         @SuppressWarnings("unchecked")
                         List<String> statuses = (List<String>) args[0];

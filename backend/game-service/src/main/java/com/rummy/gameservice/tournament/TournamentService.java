@@ -84,7 +84,7 @@ public class TournamentService {
     private PlayerNotificationService notificationService;
     private TournamentEntryRepository entryRepository;
     private TournamentRoundOutcomeRepository outcomeRepository;
-    private int roundAutoStartGraceSeconds = 5;
+    private int roundAutoStartGraceSeconds = 10;
 
     public TournamentService(
             TournamentRepository tournamentRepository,
@@ -1509,6 +1509,7 @@ public class TournamentService {
                 claimed.setStartingClaimedAt(null);
                 tournamentRepository.save(claimed);
                 invalidatePublicCache();
+                rearmCurrentRoundGrace(claimed);
             }
         }
     }
@@ -2006,6 +2007,23 @@ public class TournamentService {
         actor.armTournamentStart(roundAutoStartGraceSeconds);
     }
 
+    /**
+     * Re-arms the auto-start grace window after DB state and public cache are flushed so persistence
+     * latency does not eat into the time players have to see RUNNING and open their table socket.
+     */
+    private void rearmCurrentRoundGrace(TournamentDocument t) {
+        if (t == null || t.getRounds() == null || t.getRounds().isEmpty()) {
+            return;
+        }
+        TournamentDocument.RoundRecord round = t.getRounds().get(t.getRounds().size() - 1);
+        if (round.getTableIds() == null) {
+            return;
+        }
+        for (String tableId : round.getTableIds()) {
+            tableManager.getTable(tableId).ifPresent(actor -> actor.armTournamentStart(roundAutoStartGraceSeconds));
+        }
+    }
+
     private void bulkAssignPlayerTablesInEntries(String tournamentId, Map<String, String> playerToTable) {
         if (playerToTable == null || playerToTable.isEmpty()) {
             return;
@@ -2258,6 +2276,7 @@ public class TournamentService {
                 startRound(claimed, expectedRound, qualified, displayNames);
                 tournamentRepository.save(claimed);
                 invalidatePublicCache();
+                rearmCurrentRoundGrace(claimed);
             }
         }
     }

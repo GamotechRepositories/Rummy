@@ -30,6 +30,12 @@ public class PrivateRoomDocument {
     private int stakeTier;         // 0 = free/practice; >0 = entry fee / buy-in in INR
     private String status;         // WAITING | RUNNING | COMPLETED | CANCELLED | EXPIRED
     private String cancelledReason;
+    private int matchNumber = 1;
+    private String parentRoomCode;
+    private Integer lastMatchNumber;
+    private String lastWinnerPlayerId;
+    private String lastWinnerDisplayName;
+    private double lastWinnerPayoutRs;
 
     private List<RoomPlayer> players = new ArrayList<>();
 
@@ -59,6 +65,8 @@ public class PrivateRoomDocument {
         private double refundAmount;
         private double winAmount;
         private double netWalletDelta;
+        private boolean ready;
+        private boolean returnedToLobby = true;
         private Instant joinedAt;
 
         public String getPlayerId() { return playerId; }
@@ -94,6 +102,12 @@ public class PrivateRoomDocument {
         public double getNetWalletDelta() { return netWalletDelta; }
         public void setNetWalletDelta(double netWalletDelta) { this.netWalletDelta = netWalletDelta; }
 
+        public boolean isReady() { return ready; }
+        public void setReady(boolean ready) { this.ready = ready; }
+
+        public boolean isReturnedToLobby() { return returnedToLobby; }
+        public void setReturnedToLobby(boolean returnedToLobby) { this.returnedToLobby = returnedToLobby; }
+
         public Instant getJoinedAt() { return joinedAt; }
         public void setJoinedAt(Instant joinedAt) { this.joinedAt = joinedAt; }
     }
@@ -127,6 +141,24 @@ public class PrivateRoomDocument {
 
     public String getCancelledReason() { return cancelledReason; }
     public void setCancelledReason(String cancelledReason) { this.cancelledReason = cancelledReason; }
+
+    public int getMatchNumber() { return matchNumber; }
+    public void setMatchNumber(int matchNumber) { this.matchNumber = matchNumber; }
+
+    public String getParentRoomCode() { return parentRoomCode; }
+    public void setParentRoomCode(String parentRoomCode) { this.parentRoomCode = parentRoomCode; }
+
+    public Integer getLastMatchNumber() { return lastMatchNumber; }
+    public void setLastMatchNumber(Integer lastMatchNumber) { this.lastMatchNumber = lastMatchNumber; }
+
+    public String getLastWinnerPlayerId() { return lastWinnerPlayerId; }
+    public void setLastWinnerPlayerId(String lastWinnerPlayerId) { this.lastWinnerPlayerId = lastWinnerPlayerId; }
+
+    public String getLastWinnerDisplayName() { return lastWinnerDisplayName; }
+    public void setLastWinnerDisplayName(String lastWinnerDisplayName) { this.lastWinnerDisplayName = lastWinnerDisplayName; }
+
+    public double getLastWinnerPayoutRs() { return lastWinnerPayoutRs; }
+    public void setLastWinnerPayoutRs(double lastWinnerPayoutRs) { this.lastWinnerPayoutRs = lastWinnerPayoutRs; }
 
     public List<RoomPlayer> getPlayers() { return players; }
     public void setPlayers(List<RoomPlayer> players) { this.players = players; }

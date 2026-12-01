@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useLayoutEffect, useState } from 'react';
+import { useGameStore } from '../store/useGameStore';
 
 function isPortrait(): boolean {
   if (typeof window === 'undefined') return false;
@@ -97,10 +98,15 @@ export async function tryLockLandscape(): Promise<boolean> {
 }
 
 export function useRequiresLandscape(enabled: boolean) {
-  const [needsRotate, setNeedsRotate] = useState(false);
-  const [isMobile, setIsMobile] = useState(false);
-  const [simulatedLandscape, setSimulatedLandscape] = useState(false);
-  const [isFlipped, setIsFlipped] = useState(false);
+  const simulatedLandscape = useGameStore((s) => s.simulatedLandscape);
+  const isFlipped = useGameStore((s) => s.simulatedFlipped);
+  const setSimulatedLandscape = useGameStore((s) => s.setSimulatedLandscape);
+  const toggleFlip = useGameStore((s) => s.toggleSimulatedFlipped);
+
+  const [needsRotate, setNeedsRotate] = useState(() =>
+    Boolean(enabled && isPortrait() && isCompactPlayViewport() && !useGameStore.getState().simulatedLandscape)
+  );
+  const [isMobile, setIsMobile] = useState(() => isLikelyTouchOrPhone());
 
   const recompute = useCallback(() => {
     if (!enabled) {
@@ -124,16 +130,16 @@ export function useRequiresLandscape(enabled: boolean) {
 
     // If already in simulated landscape (user tapped Enable landscape with auto-rotate off),
     // don't show the gate
-    if (simulatedLandscape) {
+    if (useGameStore.getState().simulatedLandscape) {
       setNeedsRotate(false);
       return;
     }
 
     // Require landscape for play screens whenever viewport is portrait + compact
     setNeedsRotate(Boolean(compact));
-  }, [enabled, simulatedLandscape]);
+  }, [enabled, setSimulatedLandscape]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     recompute();
     const onChange = () => recompute();
     window.addEventListener('resize', onChange);
@@ -152,14 +158,15 @@ export function useRequiresLandscape(enabled: boolean) {
     };
   }, [recompute]);
 
-  useEffect(() => {
-    document.body.classList.toggle('landscape-gate-active', needsRotate);
+  useLayoutEffect(() => {
+    const activeSimulated = Boolean(enabled && simulatedLandscape);
+    document.body.classList.toggle('landscape-gate-active', Boolean(enabled && needsRotate));
     document.body.classList.toggle(
       'mobile-landscape-play',
-      Boolean(enabled && isMobile && (!needsRotate || simulatedLandscape))
+      Boolean(enabled && isMobile && (!needsRotate || activeSimulated))
     );
-    document.body.classList.toggle('simulated-landscape', simulatedLandscape);
-    document.body.classList.toggle('simulated-flipped', Boolean(simulatedLandscape && isFlipped));
+    document.body.classList.toggle('simulated-landscape', activeSimulated);
+    document.body.classList.toggle('simulated-flipped', Boolean(activeSimulated && isFlipped));
 
     return () => {
       document.body.classList.remove('landscape-gate-active');
@@ -168,10 +175,6 @@ export function useRequiresLandscape(enabled: boolean) {
       document.body.classList.remove('simulated-flipped');
     };
   }, [needsRotate, enabled, isMobile, simulatedLandscape, isFlipped]);
-
-  const toggleFlip = useCallback(() => {
-    setIsFlipped((prev) => !prev);
-  }, []);
 
   const requestLandscape = useCallback(async () => {
     // 1. Try native fullscreen + orientation lock
@@ -191,7 +194,7 @@ export function useRequiresLandscape(enabled: boolean) {
     // Force landscape mode via CSS virtual landscape so user can play immediately!
     setSimulatedLandscape(true);
     setNeedsRotate(false);
-  }, []);
+  }, [setSimulatedLandscape]);
 
   return {
     needsRotate,

@@ -110,6 +110,7 @@ describe('Tournament multi-round store & socket transition', () => {
       expect(state.tableId).toBe(nextTableId);
       expect(state.hasJoinedTable).toBe(true);
       expect(state.resumePending).toBe(true);
+      expect(state.pendingFreshDealTableId).toBe(nextTableId);
       expect(state.gameState).toBeNull();
       expect(state.gameSettlement).toBeNull();
 
@@ -117,8 +118,15 @@ describe('Tournament multi-round store & socket transition', () => {
         ...completedRound1View,
         tableId: nextTableId,
         gameId: `GAME_R${round}`,
+        gameStatus: 'IN_PROGRESS',
+        dealElapsedMs: 25,
+        dealDurationMs: 3740,
       });
+      expect(useGameStore.getState().dealViewReceivedAtMs).not.toBeNull();
     }
+    useGameStore.getState().leaveTable();
+    expect(useGameStore.getState().pendingFreshDealTableId).toBeNull();
+    expect(useGameStore.getState().dealViewReceivedAtMs).toBeNull();
   });
 
   it('reconnects WebSocket when disconnected or sends JOIN_TABLE when OPEN', () => {

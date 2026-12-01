@@ -124,7 +124,10 @@ export const GameBoard: React.FC = () => {
   const [dealPlaying, setDealPlaying] = React.useState(false);
   const [dealTargets, setDealTargets] = React.useState<DealTarget[]>([]);
   const [dealtCounts, setDealtCounts] = React.useState<Record<string, number> | null>(null);
+  const [dealMaxStartAtMs, setDealMaxStartAtMs] = React.useState<number | null>(null);
+  const [dealEndsAtMs, setDealEndsAtMs] = React.useState<number | null>(null);
   const dealPlayedKeyRef = React.useRef<string | null>(null);
+  const prevTableIdRef = React.useRef<string | null>(null);
   const prevStatusRef = React.useRef<string | null>(null);
   const prevDealNumberRef = React.useRef<number | null>(null);
 
@@ -162,6 +165,15 @@ export const GameBoard: React.FC = () => {
       return;
     }
 
+    const curTableId = gameState.tableId;
+    const prevTableId = prevTableIdRef.current;
+    prevTableIdRef.current = curTableId;
+    if (prevTableId && curTableId && prevTableId !== curTableId) {
+      dealPlayedKeyRef.current = null;
+      prevStatusRef.current = null;
+      prevDealNumberRef.current = null;
+    }
+
     const status = gameState.gameStatus;
     const dealNum = gameState.dealNumber ?? 1;
     const prev = prevStatusRef.current;
@@ -180,6 +192,8 @@ export const GameBoard: React.FC = () => {
       useGameStore.getState().setDealInProgress(false);
       setDealTargets([]);
       setDealtCounts(null);
+      setDealMaxStartAtMs(null);
+      setDealEndsAtMs(null);
       return;
     }
 
@@ -188,18 +202,29 @@ export const GameBoard: React.FC = () => {
 
     const handLen = gameState.hand?.length ?? 0;
     const freshPile = (gameState.discardHistory?.length ?? 0) <= 1;
+    const pendingFresh = useGameStore.getState().pendingFreshDealTableId;
+    const isFreshLobbyEntry =
+      prev === null &&
+      pendingFresh === gameState.tableId &&
+      !gameState.hasTakenFirstTurn;
 
-    // Only animate when we watched the lobby/deal transition in this tab session:
-    // 1. Initial deal from lobby (prev === 'WAITING_FOR_PLAYERS' || prev === 'DEALING')
-    // 2. Subsequent deals (prev === 'COMPLETED' or deal number changed)
-    // (prev == null means first paint after browser refresh/resume — skip animation)
+    const MAX_DEAL_START_LAG_MS = 1800;
+    const receivedAt = useGameStore.getState().dealViewReceivedAtMs;
+    const serverElapsed =
+      gameState.dealElapsedMs != null && receivedAt != null
+        ? gameState.dealElapsedMs + Math.max(0, Date.now() - receivedAt)
+        : gameState.dealElapsedMs ?? null;
+    const withinDealWindow = serverElapsed === null || serverElapsed <= MAX_DEAL_START_LAG_MS;
+    const tabVisible = typeof document === 'undefined' || !document.hidden;
+
     const watchedDealStart =
       prev === 'WAITING_FOR_PLAYERS' ||
       prev === 'DEALING' ||
       prev === 'COMPLETED' ||
-      (prevDeal != null && prevDeal !== dealNum);
+      (prevDeal != null && prevDeal !== dealNum) ||
+      isFreshLobbyEntry;
 
-    if (status === 'IN_PROGRESS' && handLen > 0 && freshPile && watchedDealStart) {
+    if (status === 'IN_PROGRESS' && handLen > 0 && freshPile && watchedDealStart && withinDealWindow && tabVisible) {
       dealPlayedKeyRef.current = key;
       const viewerSeat = gameState.viewerSeatIndex ?? 0;
       const seatCount = Math.max(
@@ -212,6 +237,14 @@ export const GameBoard: React.FC = () => {
       for (const opponent of ordered) {
         seats.push({ id: opponent.playerId });
       }
+      const perPlayer = (gameState.rulesetId ?? '').toUpperCase().includes('21') ? 21 : 13;
+      const now = Date.now();
+      const estDuration =
+        gameState.dealDurationMs ??
+        Math.max(0, seats.length * perPlayer - 1) * 120 + 460 + 280;
+      const elapsedNow = serverElapsed ?? 0;
+      setDealMaxStartAtMs(now + Math.max(0, MAX_DEAL_START_LAG_MS - elapsedNow));
+      setDealEndsAtMs(now + Math.max(0, estDuration - elapsedNow));
       setDealTargets(seats);
       setDealtCounts({});
       setDealPlaying(true);
@@ -219,24 +252,32 @@ export const GameBoard: React.FC = () => {
       return;
     }
 
-    // Already mid-hand (refresh / reconnect / discard history moved on)
+    // Already mid-hand or deal window expired (late join / background tab / refresh)
     if (status === 'IN_PROGRESS' && handLen > 0) {
+      if (pendingFresh === gameState.tableId) {
+        useGameStore.getState().setPendingFreshDealTableId(null);
+      }
       dealPlayedKeyRef.current = key;
       setDealPlaying(false);
       useGameStore.getState().setDealInProgress(false);
       setDealtCounts(null);
+      setDealMaxStartAtMs(null);
+      setDealEndsAtMs(null);
     }
   }, [gameState]);
 
   React.useEffect(() => {
     if (!gameState?.tableId) {
       dealPlayedKeyRef.current = null;
+      prevTableIdRef.current = null;
       prevStatusRef.current = null;
       prevDealNumberRef.current = null;
       setDealPlaying(false);
       useGameStore.getState().setDealInProgress(false);
       setDealTargets([]);
       setDealtCounts(null);
+      setDealMaxStartAtMs(null);
+      setDealEndsAtMs(null);
     }
   }, [gameState?.tableId]);
 
@@ -252,7 +293,7 @@ export const GameBoard: React.FC = () => {
 
   useEffect(() => {
     if (!waitingForPlayers) return;
-    setWaitSeconds(15);
+    setWaitSeconds(gameState?.tableId?.startsWith('TBL_PRV_') ? 5 : 15);
     const timer = window.setInterval(() => {
       setWaitSeconds((seconds) => (seconds > 1 ? seconds - 1 : 1));
     }, 1000);
@@ -379,6 +420,7 @@ export const GameBoard: React.FC = () => {
   const leaveRupees = isPointsTable ? (leavePenalty * pointValue).toFixed(2) : null;
 
   const isSwitchingTournament = Boolean(tableId && tableId.startsWith('TBL_TRN_'));
+  const isJoiningPrivateRoom = Boolean(tableId && tableId.startsWith('TBL_PRV_'));
 
   if (!gameState) {
     return (
@@ -389,16 +431,20 @@ export const GameBoard: React.FC = () => {
               ? 'Could not rejoin table'
               : isSwitchingTournament
                 ? 'Joining Tournament Round…'
-                : resumePending
-                  ? 'Rejoining your table…'
-                  : 'Loading table…'}
+                : isJoiningPrivateRoom
+                  ? 'Joining Private Room…'
+                  : resumePending
+                    ? 'Rejoining your table…'
+                    : 'Loading table…'}
           </div>
           <div style={{ marginTop: 8, fontSize: 13, color: '#94a3b8' }}>
             {resumeFailed
               ? 'The table may have ended, or the connection dropped. Return to lobby to play again.'
               : isSwitchingTournament
                 ? 'Connecting you to your round table — match will start automatically.'
-                : 'Restoring your active hand — hang tight.'}
+                : isJoiningPrivateRoom
+                  ? 'Connecting all room players — cards deal once everyone joins.'
+                  : 'Restoring your active hand — hang tight.'}
           </div>
           {resumeFailed && (
             <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 16 }}>
@@ -667,6 +713,8 @@ export const GameBoard: React.FC = () => {
             active={dealPlaying}
             targets={dealTargets}
             cardsPerPlayer={cardsPerPlayer}
+            dealMaxStartAtMs={dealMaxStartAtMs}
+            dealEndsAtMs={dealEndsAtMs}
             onCardLanded={(targetId) => {
               setDealtCounts((prev) => {
                 if (prev == null) return prev;
@@ -676,7 +724,10 @@ export const GameBoard: React.FC = () => {
             onComplete={() => {
               setDealPlaying(false);
               useGameStore.getState().setDealInProgress(false);
+              useGameStore.getState().setPendingFreshDealTableId(null);
               setDealtCounts(null);
+              setDealMaxStartAtMs(null);
+              setDealEndsAtMs(null);
               if (useGameStore.getState().gameState?.isMyTurn) {
                 soundEngine.play('turn');
               }

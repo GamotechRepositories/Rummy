@@ -39,14 +39,22 @@ interface GameStoreState {
   /** Soft-reconnect in progress (waiting for first GAME_VIEW). */
   resumePending: boolean;
   dealInProgress: boolean;
+  /** In-memory only: marks a fresh lobby/table transition so DealAnimation plays even if first GAME_VIEW arrives right as IN_PROGRESS (cleared on F5 refresh). */
+  pendingFreshDealTableId: string | null;
+  /** Client timestamp (ms) when the latest IN_PROGRESS view arrived, for skew-free deal elapsed calculation. */
+  dealViewReceivedAtMs: number | null;
   walletBalance: number | null;
   currency: string;
   lang: string;
   closeUrl: string | null;
   sessionInvalidInfo: SessionInvalidDetail | null;
+  simulatedLandscape: boolean;
+  simulatedFlipped: boolean;
 
   // Actions
   setWalletBalance: (balance: number | null) => void;
+  setSimulatedLandscape: (enabled: boolean) => void;
+  toggleSimulatedFlipped: () => void;
   setLaunchMeta: (meta: { currency?: string | null; lang?: string | null; closeUrl?: string | null }) => void;
   setSessionInvalidInfo: (info: SessionInvalidDetail | null) => void;
   setConnectionStatus: (status: 'DISCONNECTED' | 'CONNECTING' | 'CONNECTED' | 'RECONNECTING') => void;
@@ -56,6 +64,7 @@ interface GameStoreState {
   setAvatarId: (avatarId: string) => void;
   setHasJoinedTable: (joined: boolean) => void;
   setDealInProgress: (inProgress: boolean) => void;
+  setPendingFreshDealTableId: (tableId: string | null) => void;
   leaveTable: () => void;
   setGameSettlement: (settlement: GameSettlementResult | null) => void;
   setResumePending: (pending: boolean) => void;
@@ -215,13 +224,27 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   lastKnownHand: [],
   resumePending: false,
   dealInProgress: false,
+  pendingFreshDealTableId: null,
+  dealViewReceivedAtMs: null,
   walletBalance: null,
   currency: getCurrencyCode(),
   lang: getLangCode(),
   closeUrl: getCloseUrl(),
   sessionInvalidInfo: null,
+  simulatedLandscape: false,
+  simulatedFlipped: false,
 
   setWalletBalance: (balance) => set({ walletBalance: balance }),
+  setSimulatedLandscape: (enabled) =>
+    set((state) => (
+      enabled
+        ? (state.simulatedLandscape ? state : { simulatedLandscape: true })
+        : (state.simulatedLandscape || state.simulatedFlipped
+            ? { simulatedLandscape: false, simulatedFlipped: false }
+            : state)
+    )),
+  toggleSimulatedFlipped: () =>
+    set((state) => ({ simulatedFlipped: !state.simulatedFlipped })),
   setLaunchMeta: (meta) =>
     set((state) => ({
       currency: meta.currency ? meta.currency : state.currency,
@@ -247,6 +270,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       hasJoinedTable: true,
       resumePending: true,
       dealInProgress: false,
+      pendingFreshDealTableId: nextTableId,
+      dealViewReceivedAtMs: null,
       gameState: null,
       gameSettlement: null,
       groups: [],
@@ -277,6 +302,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   setDealInProgress: (inProgress) => set({ dealInProgress: inProgress }),
 
+  setPendingFreshDealTableId: (tableId) => set({ pendingFreshDealTableId: tableId }),
+
   setGameSettlement: (settlement) => set({ gameSettlement: settlement }),
 
   setResumePending: (pending) => set({ resumePending: pending }),
@@ -305,6 +332,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       hasJoinedTable: false,
       resumePending: false,
       dealInProgress: false,
+      pendingFreshDealTableId: null,
+      dealViewReceivedAtMs: null,
       gameState: null,
       gameSettlement: null,
       groups: [],
@@ -407,6 +436,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       selectedCardIds: nextSelected,
       isDeclareModalOpen: isNewDealOrGame || viewerDropped ? false : get().isDeclareModalOpen,
       lastKnownHand: nextLastKnown,
+      dealViewReceivedAtMs: view.gameStatus === 'IN_PROGRESS' ? Date.now() : null,
       resumePending: false,
     });
   },

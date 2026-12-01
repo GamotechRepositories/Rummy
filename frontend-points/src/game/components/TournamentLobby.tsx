@@ -100,11 +100,13 @@ export const TournamentLobby: React.FC<{
   operatorId?: string;
   activeWaitingId: string | null;
   onSelectWaitingId: (id: string | null) => void;
+  onHasPendingTournamentChange?: (pending: boolean) => void;
 }> = ({
   playerId,
   operatorId,
   activeWaitingId,
   onSelectWaitingId,
+  onHasPendingTournamentChange,
 }) => {
   const { displayName, switchTableSession, setWalletBalance } = useGameStore();
   const [tournaments, setTournaments] = useState<PublicTournament[]>([]);
@@ -202,8 +204,16 @@ export const TournamentLobby: React.FC<{
   useEffect(() => { fetchTournaments(); }, [fetchTournaments]);
 
   // Adaptive polling without resetting interval on every response
+  const isNearStart = tournaments.some((t) => {
+    if (!t.isRegistered) return false;
+    const targetIso = t.status === 'STARTING' ? t.checkInEndsAt : t.status === 'RUNNING' ? t.nextRoundScheduledAt : t.startsAt;
+    if (!targetIso) return false;
+    const ms = new Date(targetIso).getTime() - nowMs;
+    return ms <= 15000;
+  });
   const hasUrgentPoll = Boolean(
     activeWaitingId ||
+      isNearStart ||
       tournaments.some((t) => t.isRegistered && (t.status === 'STARTING' || t.status === 'RUNNING'))
   );
   const hasRegisteredPoll = tournaments.some(
@@ -212,12 +222,27 @@ export const TournamentLobby: React.FC<{
   const hasLiveBrowserPoll = tournaments.some((t) => ['REGISTERING', 'STARTING'].includes(t.status));
 
   useEffect(() => {
+    onHasPendingTournamentChange?.(hasRegisteredPoll);
+  }, [hasRegisteredPoll, onHasPendingTournamentChange]);
+
+  useEffect(() => {
     if (!hasUrgentPoll && !hasRegisteredPoll && !hasLiveBrowserPoll) return;
     const intervalMs = hasUrgentPoll ? 1000 : hasRegisteredPoll ? 2000 : 4000;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchTournaments(true);
+      }
+    };
     const id = setInterval(() => {
       void fetchTournaments(true);
     }, intervalMs);
-    return () => clearInterval(id);
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [hasUrgentPoll, hasRegisteredPoll, hasLiveBrowserPoll, fetchTournaments]);
 
   const handleCheckIn = async (t: PublicTournament) => {

@@ -160,6 +160,9 @@ export interface PlayerGameView {
   hasSubmittedMeld?: boolean;
   /** Groupings submitted by players during SHOWDOWN */
   submittedMelds?: Record<string, { cards: CardInstance[] }[]>;
+  /** Server-computed ms elapsed since current deal started, and total deal window in ms. */
+  dealElapsedMs?: number | null;
+  dealDurationMs?: number | null;
 }
 
 export interface SplitView {

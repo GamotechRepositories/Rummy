@@ -74,7 +74,10 @@ public record PlayerGameView(
         Instant showdownDeadline,
         String closureReason,
         boolean hasSubmittedMeld,
-        Map<String, List<CardGroup>> submittedMelds
+        Map<String, List<CardGroup>> submittedMelds,
+        /** Server-computed ms since current deal started, plus total deal animation window in ms. */
+        Long dealElapsedMs,
+        Long dealDurationMs
 ) implements Serializable {
 
     /** Table facts the engine state does not hold: the pool rejoin window, the prize and any split offer. */
@@ -111,7 +114,29 @@ public record PlayerGameView(
                 winningGroups, viewerSeatIndex, rulesetId, dealNumber, eliminationThreshold, viewerCumulativeScore, viewerIsEliminated,
                 standings, dealHistory, nextDealCountdown, tournamentWinnerId, dealerSeatIndex, canRejoin, rejoinScore, rejoinFee,
                 freshlyEliminatedNames, totalDeals, viewerChipBalance, hasTakenFirstTurn, drawnCardInstanceId, isDrawnFromDiscard,
-                !hasTakenFirstTurn, 0, false, false, null, null, null, null, false, null);
+                !hasTakenFirstTurn, 0, false, false, null, null, null, null, false, null, null, null);
+    }
+
+    public PlayerGameView(
+            String tableId, String gameId, String viewerPlayerId, GameStatus gameStatus, long sequence,
+            List<CardInstance> hand, List<OpponentView> opponents, CardInstance topDiscard, CardInstance cutJoker,
+            int closedDeckRemaining, String activePlayerId, TurnPhase turnPhase, Instant turnDeadline, boolean isMyTurn,
+            String winnerId, List<CardInstance> discardHistory, int viewerScore, PlayerStatus viewerStatus,
+            List<CardGroup> winningGroups, int viewerSeatIndex, String rulesetId, int dealNumber, int eliminationThreshold,
+            int viewerCumulativeScore, boolean viewerIsEliminated, List<PlayerStanding> standings,
+            List<DealScoreRecord> dealHistory, Integer nextDealCountdown, String tournamentWinnerId, int dealerSeatIndex,
+            boolean canRejoin, int rejoinScore, int rejoinFee, List<String> freshlyEliminatedNames, int totalDeals,
+            long viewerChipBalance, boolean hasTakenFirstTurn, String drawnCardInstanceId, boolean isDrawnFromDiscard,
+            boolean firstDropAvailable, int stakeTier, boolean inExtraTime, boolean topDiscardPickable,
+            java.math.BigDecimal prizePool, SplitView split, Instant showdownDeadline, String closureReason,
+            boolean hasSubmittedMeld, Map<String, List<CardGroup>> submittedMelds) {
+        this(tableId, gameId, viewerPlayerId, gameStatus, sequence, hand, opponents, topDiscard, cutJoker, closedDeckRemaining,
+                activePlayerId, turnPhase, turnDeadline, isMyTurn, winnerId, discardHistory, viewerScore, viewerStatus,
+                winningGroups, viewerSeatIndex, rulesetId, dealNumber, eliminationThreshold, viewerCumulativeScore, viewerIsEliminated,
+                standings, dealHistory, nextDealCountdown, tournamentWinnerId, dealerSeatIndex, canRejoin, rejoinScore, rejoinFee,
+                freshlyEliminatedNames, totalDeals, viewerChipBalance, hasTakenFirstTurn, drawnCardInstanceId, isDrawnFromDiscard,
+                firstDropAvailable, stakeTier, inExtraTime, topDiscardPickable, prizePool, split, showdownDeadline, closureReason,
+                hasSubmittedMeld, submittedMelds, null, null);
     }
 
     public record OpponentView(
@@ -546,6 +571,23 @@ public record PlayerGameView(
         String drawnCardInstanceId = isMyTurn && turn != null ? turn.getDrawnCardInstanceId() : null;
         boolean isDrawnFromDiscard = isMyTurn && turn != null && turn.isDrawnFromDiscard();
 
+        Long dealElapsedMs = null;
+        Long dealDurationMs = null;
+        if (state.getStatus() == GameStatus.IN_PROGRESS) {
+            Instant dealStart = state.getDealStartedAt();
+            if (dealStart == null && turn != null && turn.getTurnNumber() == 1) {
+                dealStart = turn.getTurnStartedAt();
+            }
+            if (dealStart != null) {
+                dealElapsedMs = Math.max(0L, java.time.Duration.between(dealStart, Instant.now()).toMillis());
+            } else if (turn != null && turn.getTurnNumber() > 1) {
+                dealElapsedMs = 60_000L;
+            }
+            if (state.getDealDurationMs() > 0) {
+                dealDurationMs = state.getDealDurationMs();
+            }
+        }
+
         return new PlayerGameView(
                 state.getTableId(),
                 state.getGameId(),
@@ -595,7 +637,9 @@ public record PlayerGameView(
                 state.getShowdownDeadline(),
                 null,
                 state.getSubmittedMelds().containsKey(viewerPlayerId),
-                state.getSubmittedMelds()
+                state.getSubmittedMelds(),
+                dealElapsedMs,
+                dealDurationMs
         );
     }
 }

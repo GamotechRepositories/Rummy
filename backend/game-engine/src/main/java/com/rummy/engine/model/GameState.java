@@ -31,6 +31,8 @@ public final class GameState implements Serializable {
     private final Map<String, List<CardGroup>> submittedMelds;
     private int dealNumber = 1;
     private int dealerSeatIndex = 0;
+    private Instant dealStartedAt;
+    private long dealDurationMs;
     private final Instant createdAt;
     private Instant finishedAt;
 
@@ -161,6 +163,8 @@ public final class GameState implements Serializable {
         this.winningGroups = null;
         this.showdownDeadline = null;
         this.submittedMelds.clear();
+        this.dealStartedAt = null;
+        this.dealDurationMs = 0L;
         this.finishedAt = null;
         this.status = GameStatus.WAITING_FOR_PLAYERS;
         rotateDealer();
@@ -360,6 +364,22 @@ public final class GameState implements Serializable {
 
     public Instant getFinishedAt() {
         return finishedAt;
+    }
+
+    public Instant getDealStartedAt() {
+        return dealStartedAt;
+    }
+
+    public void setDealStartedAt(Instant dealStartedAt) {
+        this.dealStartedAt = dealStartedAt;
+    }
+
+    public long getDealDurationMs() {
+        return dealDurationMs;
+    }
+
+    public void setDealDurationMs(long dealDurationMs) {
+        this.dealDurationMs = dealDurationMs;
     }
 
     @Override

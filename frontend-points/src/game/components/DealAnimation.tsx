@@ -1,5 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from '../audio/soundEngine';
+import {
+  computeDealFlightVectors,
+  DEAL_FLIGHT_MS as FLIGHT_MS,
+  DEAL_STAGGER_MS as STAGGER_MS,
+  HANDS_LEFT_PCT,
+  HANDS_TOP_PCT,
+  HANDS_X,
+  HANDS_Y,
+  type DealFlyVector as FlyCard,
+  type DealTargetPoint,
+} from '../utils/dealAnimationGeometry';
 
 export type DealTarget = {
   id: string;
@@ -7,37 +18,19 @@ export type DealTarget = {
   selector?: string;
 };
 
-type FlyCard = {
-  key: string;
-  targetId: string;
-  dx: number;
-  dy: number;
-  mx: number;
-  my: number;
-  rot: number;
-  rotMid: number;
-  delayMs: number;
-};
-
 type Props = {
   active: boolean;
   /** Opponents + self — cards fly in this seat order, round-robin */
   targets: DealTarget[];
   cardsPerPlayer?: number;
+  dealMaxStartAtMs?: number | null;
+  dealEndsAtMs?: number | null;
   onComplete: () => void;
   /** Fired when a card reaches a seat, so that seat's count can tick up. */
   onCardLanded?: (targetId: string) => void;
 };
 
-const FLIGHT_MS = 460;
-/** Next card leaves while the previous is still in the air, so the circle stays readable. */
-const STAGGER_MS = 120;
-/**
- * Origin = painted deck between dealer hands (felt rim notch).
- * Stage uses the board PNG 1:1 via aspect-ratio — tune as % of stage height.
- */
-const HANDS_Y = 0.305;
-const HANDS_X = 0.5;
+
 
 function getTableRotationDegrees(): number {
   if (typeof document === 'undefined') return 0;
@@ -109,24 +102,40 @@ export const DealAnimation: React.FC<Props> = ({
   active,
   targets,
   cardsPerPlayer = 13,
+  dealMaxStartAtMs,
+  dealEndsAtMs,
   onComplete,
   onCardLanded,
 }) => {
   const [cards, setCards] = useState<FlyCard[]>([]);
-  const [origin, setOrigin] = useState<{ x: number; y: number } | null>(null);
+  const [ready, setReady] = useState(false);
   const doneRef = useRef(false);
   const onCompleteRef = useRef(onComplete);
   const onCardLandedRef = useRef(onCardLanded);
+  const dealMaxStartAtRef = useRef(dealMaxStartAtMs);
+  const dealEndsAtRef = useRef(dealEndsAtMs);
   onCompleteRef.current = onComplete;
   onCardLandedRef.current = onCardLanded;
+  dealMaxStartAtRef.current = dealMaxStartAtMs;
+  dealEndsAtRef.current = dealEndsAtMs;
 
   const targetsKey = useMemo(() => targets.map((t) => t.id).join('|'), [targets]);
 
   useEffect(() => {
     if (!active || targets.length === 0) {
       setCards([]);
-      setOrigin(null);
+      setReady(false);
       doneRef.current = false;
+      return;
+    }
+
+    const isWindowMissed = () =>
+      (dealMaxStartAtRef.current != null && Date.now() > dealMaxStartAtRef.current) ||
+      (dealEndsAtRef.current != null && Date.now() >= dealEndsAtRef.current);
+
+    if ((typeof document !== 'undefined' && document.hidden) || isWindowMissed()) {
+      doneRef.current = true;
+      onCompleteRef.current();
       return;
     }
 
@@ -138,12 +147,24 @@ export const DealAnimation: React.FC<Props> = ({
     }
 
     let finishTimer = 0;
+    let raf1 = 0;
+    let raf2 = 0;
+    let recalcRaf = 0;
     let cancelled = false;
+    let started = false;
     const soundTimeouts: number[] = [];
     const frozenTargets = targets;
 
-    const start = () => {
-      if (cancelled) return;
+    const finishEarly = () => {
+      if (cancelled || doneRef.current) return;
+      cancelled = true;
+      window.clearTimeout(finishTimer);
+      soundTimeouts.forEach((t) => window.clearTimeout(t));
+      doneRef.current = true;
+      onCompleteRef.current();
+    };
+
+    const measureAndUpdateCards = (): FlyCard[] | null => {
       const rotDeg = getTableRotationDegrees();
       const tableRect = table.getBoundingClientRect();
 
@@ -157,42 +178,34 @@ export const DealAnimation: React.FC<Props> = ({
         table.clientHeight ||
         (rotDeg === 90 || rotDeg === 270 ? tableRect.width : tableRect.height);
 
+      if (!tableW || !tableH) return null;
+
       const ox = tableW * HANDS_X;
       const oy = tableH * HANDS_Y;
-      setOrigin({ x: ox, y: oy });
 
       // Keep the seat order from the table. Last seat in that list is dealt last.
-      const circle = frozenTargets.map((t) => {
+      const circle: DealTargetPoint[] = frozenTargets.map((t) => {
         const sel = t.selector ?? `#seat-${t.id}`;
         const dest = measurePoint(table, sel) ?? { x: ox, y: oy + tableH * 0.45 };
         return { id: t.id, dest };
       });
 
-      const next: FlyCard[] = [];
-      let idx = 0;
-      for (let round = 0; round < cardsPerPlayer; round++) {
-        for (let p = 0; p < circle.length; p++) {
-          const dest = circle[p].dest;
-          const dx = dest.x - ox;
-          const dy = dest.y - oy;
-          const midX = dx * 0.72;
-          const midY = dy * 0.72;
-          const rot = ((Math.atan2(dy, dx) * 180) / Math.PI) * 0.06;
-          next.push({
-            key: `deal-${idx}`,
-            targetId: circle[p].id,
-            dx,
-            dy,
-            mx: midX,
-            my: midY,
-            rot,
-            rotMid: rot * 0.4,
-            delayMs: idx * STAGGER_MS,
-          });
-          idx += 1;
-        }
+      const computed = computeDealFlightVectors(tableW, tableH, circle, cardsPerPlayer);
+      setCards(computed);
+      return computed;
+    };
+
+    const start = () => {
+      if (cancelled || doneRef.current || started) return;
+      if ((typeof document !== 'undefined' && document.hidden) || isWindowMissed()) {
+        finishEarly();
+        return;
       }
-      setCards(next);
+      const next = measureAndUpdateCards();
+      if (!next) return;
+
+      started = true;
+      setReady(true);
 
       // Play authentic card flick sound for every single card as it leaves dealer's deck
       next.forEach((card, i) => {
@@ -208,7 +221,11 @@ export const DealAnimation: React.FC<Props> = ({
       });
 
       const flights = frozenTargets.length * cardsPerPlayer;
-      const totalMs = Math.max(0, flights - 1) * STAGGER_MS + FLIGHT_MS + 280;
+      const baseTotalMs = Math.max(0, flights - 1) * STAGGER_MS + FLIGHT_MS + 280;
+      const totalMs =
+        dealEndsAtRef.current != null
+          ? Math.min(baseTotalMs, Math.max(0, dealEndsAtRef.current - Date.now()))
+          : baseTotalMs;
       finishTimer = window.setTimeout(() => {
         if (!doneRef.current) {
           doneRef.current = true;
@@ -218,17 +235,77 @@ export const DealAnimation: React.FC<Props> = ({
       }, totalMs);
     };
 
-    requestAnimationFrame(() => requestAnimationFrame(start));
+    const scheduleRecalc = () => {
+      if (cancelled || doneRef.current) return;
+      if (!started) {
+        start();
+        return;
+      }
+      if (recalcRaf) cancelAnimationFrame(recalcRaf);
+      recalcRaf = requestAnimationFrame(() => {
+        if (!cancelled && !doneRef.current && started) {
+          measureAndUpdateCards();
+        }
+      });
+    };
+
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        if (dealEndsAtRef.current != null && Date.now() >= dealEndsAtRef.current) {
+          finishEarly();
+        }
+      }
+    };
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(scheduleRecalc);
+      resizeObserver.observe(table);
+    }
+
+    let bodyObserver: MutationObserver | null = null;
+    if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined' && document.body) {
+      bodyObserver = new MutationObserver(scheduleRecalc);
+      bodyObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    }
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', scheduleRecalc);
+      window.addEventListener('orientationchange', scheduleRecalc);
+      window.visualViewport?.addEventListener('resize', scheduleRecalc);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('fullscreenchange', scheduleRecalc);
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(start);
+    });
 
     return () => {
       cancelled = true;
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      if (recalcRaf) cancelAnimationFrame(recalcRaf);
       window.clearTimeout(finishTimer);
       soundTimeouts.forEach((t) => window.clearTimeout(t));
+      resizeObserver?.disconnect();
+      bodyObserver?.disconnect();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('resize', scheduleRecalc);
+        window.removeEventListener('orientationchange', scheduleRecalc);
+        window.visualViewport?.removeEventListener('resize', scheduleRecalc);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('fullscreenchange', scheduleRecalc);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- freeze on active + targetsKey
   }, [active, targetsKey, cardsPerPlayer]);
 
-  if (!active || !origin) return null;
+  if (!active || !ready) return null;
 
   return (
     <div className="deal-anim-layer" aria-hidden>
@@ -236,7 +313,7 @@ export const DealAnimation: React.FC<Props> = ({
       {/* Stock in hands — cards peel off from here */}
       <div
         className="deal-hands-stock"
-        style={{ left: origin.x, top: origin.y }}
+        style={{ left: HANDS_LEFT_PCT, top: HANDS_TOP_PCT }}
       >
         <div className="rummy-card-back deal-stock-card deal-stock-card--a" />
         <div className="rummy-card-back deal-stock-card deal-stock-card--b" />
@@ -249,8 +326,8 @@ export const DealAnimation: React.FC<Props> = ({
           className="deal-fly-card"
           style={
             {
-              left: origin.x,
-              top: origin.y,
+              left: HANDS_LEFT_PCT,
+              top: HANDS_TOP_PCT,
               animationDuration: `${FLIGHT_MS}ms`,
               animationDelay: `${c.delayMs}ms`,
               '--deal-dx': `${c.dx}px`,

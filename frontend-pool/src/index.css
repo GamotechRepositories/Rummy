@@ -3685,16 +3685,15 @@ h1, h2, h3, h4, .font-display {
   animation: coachIn 0.35s ease-out;
 }
 
-/* Stock sits ON the painted deck between her hands (felt rim) */
+/* Stock sits centered ON the painted deck between her hands (stage-proportional) */
 .deal-hands-stock {
-  --stock-w: 36px;
-  --stock-h: 48px;
+  --stock-h: clamp(15px, 5.6cqh, 46px);
+  --stock-w: calc(var(--stock-h) * 0.78);
   position: absolute;
   width: var(--stock-w);
   height: var(--stock-h);
   margin-left: calc(var(--stock-w) / -2);
-  /* Nudge onto the painted red deck, not up the torso */
-  margin-top: 4px;
+  margin-top: calc(var(--stock-h) / -2);
   z-index: 43;
   filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.5));
 }
@@ -3739,42 +3738,16 @@ h1, h2, h3, h4, .font-display {
   }
 }
 
-/* Responsive dealer deck bundle scaling for mobile & compact views */
-@media (max-width: 900px), (max-height: 560px) {
-  .deal-hands-stock {
-    --stock-w: 26px;
-    --stock-h: 35px;
-    margin-top: 2px;
-  }
-}
-
-@media (max-width: 680px), (max-height: 440px) {
-  .deal-hands-stock {
-    --stock-w: 20px;
-    --stock-h: 27px;
-    margin-top: 1px;
-  }
-}
-
-@media (max-width: 440px), (max-height: 350px) {
-  .deal-hands-stock {
-    --stock-w: 16px;
-    --stock-h: 22px;
-    margin-top: 0px;
-  }
-}
-
 /* One card at a time, clockwise, from the dealer's hands to each seat. */
 .deal-fly-card {
   position: absolute;
   width: calc(var(--card-w) * 0.78);
   height: calc(var(--card-h) * 0.78);
   margin-left: calc(var(--card-w) * -0.39);
-  /* Start just below hands / on the felt */
-  margin-top: 6px;
+  margin-top: calc(var(--card-h) * -0.39);
   z-index: 41;
   opacity: 0;
-  transform-origin: 50% 0%;
+  transform-origin: 50% 50%;
   animation-name: dealFly;
   animation-timing-function: cubic-bezier(0.22, 0.65, 0.28, 1);
   animation-fill-mode: both;
@@ -3795,11 +3768,11 @@ h1, h2, h3, h4, .font-display {
 @keyframes dealFly {
   0% {
     opacity: 0;
-    transform: translate(0, 6px) rotate(0deg) scale(0.62);
+    transform: translate(0, 0) rotate(0deg) scale(0.55);
   }
   12% {
     opacity: 1;
-    transform: translate(0, 14px) rotate(var(--deal-rot-mid)) scale(0.9);
+    transform: translate(calc(var(--deal-dx) * 0.08), calc(var(--deal-dy) * 0.08 + 4px)) rotate(var(--deal-rot-mid)) scale(0.88);
   }
   46% {
     opacity: 1;
@@ -10575,6 +10548,87 @@ body.mobile-landscape-play .trn-waiting-note {
   border-radius: 4px;
   background: rgba(16, 185, 129, 0.22);
   color: #6ee7b7;
+}
+.prv-ready-tag {
+  font-size: 9px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(34, 197, 94, 0.24);
+  border: 1px solid rgba(74, 222, 128, 0.4);
+  color: #86efac;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+.prv-notready-tag {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(148, 163, 184, 0.16);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #cbd5e1;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+.prv-inresult-tag {
+  font-size: 9px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  color: #fde68a;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+.prv-last-match-banner {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(212, 175, 55, 0.18), rgba(16, 185, 129, 0.14));
+  border: 1px solid rgba(232, 197, 71, 0.38);
+  color: #fef3c7;
+  font-size: 12.5px;
+  box-sizing: border-box;
+}
+.prv-guest-actions {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.prv-ready-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 13px 18px;
+  border-radius: 12px;
+  border: 1px solid rgba(74, 222, 128, 0.55);
+  background: linear-gradient(135deg, rgba(22, 163, 74, 0.88), rgba(5, 150, 105, 0.88));
+  color: #ecfdf5;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+.prv-ready-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+.prv-ready-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 .prv-guest-wait {
   display: flex;

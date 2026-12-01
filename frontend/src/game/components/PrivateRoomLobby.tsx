@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Copy, Check, DoorOpen, Play, LogOut, Users, Sparkles, Minus, Plus, KeyRound, Clock, X } from 'lucide-react';
+import { Copy, Check, DoorOpen, Play, LogOut, Users, Sparkles, Minus, Plus, KeyRound, Clock, X, Trophy } from 'lucide-react';
 import { useGameStore } from '../store/useGameStore';
 import { authFetch } from '../utils/authClient';
 import { getApiBaseUrl } from '../utils/apiConfig';
@@ -13,6 +13,8 @@ interface RoomPlayer {
   displayName: string;
   seat: number;
   debitedAmount: number;
+  ready?: boolean;
+  returnedToLobby?: boolean;
 }
 
 interface PrivateRoomData {
@@ -24,11 +26,17 @@ interface PrivateRoomData {
   maxPlayers: number;
   stakeTier: number;
   status: 'WAITING' | 'RUNNING' | 'COMPLETED' | 'CANCELLED' | 'EXPIRED';
+  matchNumber?: number;
+  allReady?: boolean;
+  matchSettling?: boolean;
   isHost: boolean;
   players: RoomPlayer[];
   expiresAt?: string;
   winnerDisplayName?: string;
   winnerPayoutRs?: number;
+  lastMatchNumber?: number | null;
+  lastWinnerDisplayName?: string | null;
+  lastWinnerPayoutRs?: number;
   createdAt?: string;
 }
 
@@ -57,13 +65,12 @@ export const PrivateRoomLobby: React.FC<{
 }> = ({ playerId: propPlayerId, activeRoomCode, onSelectRoomCode }) => {
   const storePlayerId = useGameStore((s) => s.playerId);
   const displayName = useGameStore((s) => s.displayName);
-  const setSession = useGameStore((s) => s.setSession);
-  const setHasJoinedTable = useGameStore((s) => s.setHasJoinedTable);
+  const switchTableSession = useGameStore((s) => s.switchTableSession);
   const setWalletBalance = useGameStore((s) => s.setWalletBalance);
-  const connectionStatus = useGameStore((s) => s.connectionStatus);
 
   const playerId = propPlayerId || storePlayerId || '';
   const enteredTableRef = useRef<string | null>(null);
+  const returnedMatchRef = useRef<string | null>(null);
 
   const [mode, setMode] = useState<'CREATE' | 'JOIN'>('CREATE');
   const [rulesetId, setRulesetId] = useState<string>('POINTS_13');
@@ -102,14 +109,9 @@ export const PrivateRoomLobby: React.FC<{
     if (!playerId || enteredTableRef.current === tableId) return;
     enteredTableRef.current = tableId;
     soundEngine.play('deal');
-    setSession(tableId, playerId, displayName || playerId);
-    setHasJoinedTable(true);
-    if (connectionStatus === 'CONNECTED') {
-      socketClient.joinTable(0);
-    } else {
-      socketClient.connect();
-    }
-  }, [playerId, displayName, setSession, setHasJoinedTable, connectionStatus]);
+    switchTableSession(tableId);
+    socketClient.joinNextTournamentTable();
+  }, [playerId, switchTableSession]);
 
   useEffect(() => {
     if (!activeRoomCode) return;
@@ -148,19 +150,51 @@ export const PrivateRoomLobby: React.FC<{
         const r: PrivateRoomData | undefined = data.room;
         if (!r) return;
         setRoom(r);
-        if (r.status === 'RUNNING' && r.tableId) {
+        if (r.status === 'WAITING') {
+          enteredTableRef.current = null;
+          const me = r.players.find((p) => p.playerId === playerId);
+          const returnKey = `${r.roomCode}:${r.matchNumber ?? 1}`;
+          if (me && me.returnedToLobby === false && returnedMatchRef.current !== returnKey) {
+            returnedMatchRef.current = returnKey;
+            try {
+              const retRes = await authFetch(
+                `${getApiBaseUrl()}/api/rooms/${encodeURIComponent(r.roomCode)}/return`,
+                {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ playerId }),
+                }
+              );
+              if (retRes.ok && !cancelled) {
+                const retData = await retRes.json();
+                if (retData.room) setRoom(retData.room);
+              }
+            } catch { /* retry next poll */ }
+          }
+        } else if (r.status === 'RUNNING' && !r.matchSettling && r.tableId) {
           enterAssignedTable(r.tableId);
         } else if (r.status === 'CANCELLED' || r.status === 'EXPIRED') {
+          enteredTableRef.current = null;
           await refreshWallet();
           onSelectRoomCode(null);
           setRoom(null);
-          notifyErr(`Room ${r.roomCode} was ${r.status.toLowerCase()}. Your entry stake has been refunded.`);
+          notifyErr(`Room ${r.roomCode} was ${r.status.toLowerCase()}. Any pending match stake has been refunded.`);
         }
       } catch { /* ignore */ }
     };
     poll();
-    const id = setInterval(poll, 2500);
-    return () => { cancelled = true; clearInterval(id); };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void poll();
+    };
+    const id = setInterval(poll, 1000);
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [activeRoomCode, playerId, enterAssignedTable, onSelectRoomCode, refreshWallet]);
 
   const handleSelectVariant = (id: string) => {
@@ -264,12 +298,58 @@ export const PrivateRoomLobby: React.FC<{
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
+        if (res.status === 402 || data.error === 'INSUFFICIENT_BALANCE') {
+          await refreshWallet();
+          setInsufficientBalance({
+            requiredAmount: room.stakeTier > 0 ? room.stakeTier : undefined,
+            currentBalance: useGameStore.getState().walletBalance,
+            contextLabel: 'start the next match in this private room',
+          });
+          return;
+        }
         notifyErr(data.message || 'Could not start room.');
         return;
       }
+      await refreshWallet();
       if (data.tableId) enterAssignedTable(data.tableId);
     } catch {
       notifyErr('Network error starting room.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleReady = async () => {
+    if (!room || !playerId) return;
+    void tryLockLandscape();
+    const me = room.players.find((p) => p.playerId === playerId);
+    const nextReady = !(me?.ready);
+    setBusy(true);
+    try {
+      const res = await authFetch(`${getApiBaseUrl()}/api/rooms/${encodeURIComponent(room.roomCode)}/ready`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId, ready: nextReady }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        if (res.status === 402 || data.error === 'INSUFFICIENT_BALANCE') {
+          await refreshWallet();
+          setInsufficientBalance({
+            requiredAmount: room.stakeTier > 0 ? room.stakeTier : undefined,
+            currentBalance: useGameStore.getState().walletBalance,
+            contextLabel: 'ready up for this private room match',
+          });
+          return;
+        }
+        notifyErr(data.message || 'Could not update ready status.');
+        return;
+      }
+      soundEngine.play('click');
+      if (data.room) setRoom(data.room);
+      await refreshWallet();
+    } catch {
+      notifyErr('Network error updating ready status.');
     } finally {
       setBusy(false);
     }
@@ -282,11 +362,12 @@ export const PrivateRoomLobby: React.FC<{
       await authFetch(`${getApiBaseUrl()}/api/rooms/${encodeURIComponent(room.roomCode)}/leave`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ playerId }),
+        body: JSON.stringify({ playerId, close: room.isHost }),
       });
       await refreshWallet();
     } catch { /* ignore */ } finally {
       setBusy(false);
+      enteredTableRef.current = null;
       setRoom(null);
       onSelectRoomCode(null);
     }
@@ -349,8 +430,30 @@ export const PrivateRoomLobby: React.FC<{
   };
 
   // ── WAITING ROOM VIEW ─────────────────────────────────────────────────────
+  if (activeRoomCode && !room) {
+    return (
+      <div className="prv-wrap prv-waiting">
+        <div className="prv-card" style={{ textAlign: 'center', padding: '28px 20px' }}>
+          <div className="prv-eyebrow">PRIVATE ROOM LOBBY</div>
+          <h2 className="prv-title">Loading Room #{activeRoomCode}…</h2>
+          <div className="prv-guest-wait" style={{ marginTop: 12 }}>
+            <Sparkles size={15} /> Connecting to your private room lobby…
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (activeRoomCode && room) {
-    const canStart = room.isHost && room.players.length >= 2;
+    const matchNumber = room.matchNumber ?? 1;
+    const nonHostPlayers = room.players.filter((p) => p.playerId !== room.hostPlayerId);
+    const readyGuestsCount = nonHostPlayers.filter((p) => p.ready).length;
+    const allGuestsReady = nonHostPlayers.length > 0 && readyGuestsCount === nonHostPlayers.length;
+    const isSettling = room.status === 'RUNNING' && Boolean(room.matchSettling);
+    const canStart = room.isHost && room.status === 'WAITING' && room.players.length >= 2 && allGuestsReady;
+    const me = room.players.find((p) => p.playerId === playerId);
+    const hostNeedsStake = room.stakeTier > 0 && (me?.debitedAmount ?? 0) <= 0;
+    const guestNeedsStake = !room.isHost && room.stakeTier > 0 && (me?.debitedAmount ?? 0) <= 0;
     const expiresMs = room.expiresAt ? new Date(room.expiresAt).getTime() : 0;
     const secLeft = expiresMs > 0 ? Math.max(0, Math.floor((expiresMs - nowMs) / 1000)) : 0;
     const expMin = Math.floor(secLeft / 60);
@@ -366,7 +469,10 @@ export const PrivateRoomLobby: React.FC<{
           <span className="stake-suit stake-suit-br" aria-hidden>♥</span>
           <div className="prv-waiting-top">
             <div>
-              <span className="prv-eyebrow">PRIVATE ROOM LOBBY</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span className="prv-eyebrow">PRIVATE ROOM LOBBY</span>
+                {matchNumber > 1 && <span className="prv-match-pill">Match #{matchNumber}</span>}
+              </div>
               <h2 className="prv-title">{VARIANT_LABEL[room.rulesetId] || room.rulesetId}</h2>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -382,6 +488,21 @@ export const PrivateRoomLobby: React.FC<{
           </div>
 
           {error && <div className="prv-error">{error}</div>}
+
+          {room.lastWinnerDisplayName && (
+            <div className="prv-last-match-banner">
+              <Trophy size={14} />
+              <span>
+                Match #{room.lastMatchNumber ?? Math.max(1, matchNumber - 1)} Winner:{' '}
+                <strong>{room.lastWinnerDisplayName}</strong>
+                {room.stakeTier > 0 && (room.lastWinnerPayoutRs ?? 0) > 0
+                  ? ` (+₹${room.lastWinnerPayoutRs})`
+                  : room.stakeTier === 0
+                    ? ' (Free)'
+                    : ''}
+              </span>
+            </div>
+          )}
 
           <div className="prv-code-box">
             <span className="prv-code-label">SHARE THIS ROOM CODE WITH FRIENDS</span>
@@ -405,24 +526,43 @@ export const PrivateRoomLobby: React.FC<{
           </div>
 
           <div className="prv-players-list">
-            {room.players.map((p) => (
-              <div key={p.playerId} className="prv-player-chip">
-                <span className="prv-seat-badge">{p.seat + 1}.</span>
-                <span className="prv-player-name">{p.displayName}</span>
-                {p.playerId === room.hostPlayerId && <span className="prv-host-tag">HOST</span>}
-                {room.isHost && p.playerId !== room.hostPlayerId && (
-                  <button
-                    type="button"
-                    className="prv-kick-btn"
-                    title={`Kick ${p.displayName} (auto-refund)`}
-                    disabled={busy}
-                    onClick={() => handleKick(p.playerId)}
-                  >
-                    <X size={12} />
-                  </button>
-                )}
-              </div>
-            ))}
+            {room.players.map((p) => {
+              const isRowHost = p.playerId === room.hostPlayerId;
+              const inResult = matchNumber > 1 && p.returnedToLobby === false;
+              return (
+                <div key={p.playerId} className="prv-player-chip">
+                  <span className="prv-seat-badge">{p.seat + 1}.</span>
+                  <span className="prv-player-name">{p.displayName}</span>
+                  {isRowHost ? (
+                    <>
+                      <span className="prv-host-tag">HOST</span>
+                      {inResult && <span className="prv-inresult-tag">In Result</span>}
+                    </>
+                  ) : (
+                    <>
+                      {p.ready ? (
+                        <span className="prv-ready-tag">READY</span>
+                      ) : inResult ? (
+                        <span className="prv-inresult-tag">IN RESULT</span>
+                      ) : (
+                        <span className="prv-notready-tag">NOT READY</span>
+                      )}
+                      {room.isHost && (
+                        <button
+                          type="button"
+                          className="prv-kick-btn"
+                          title={`Kick ${p.displayName} (auto-refund)`}
+                          disabled={busy}
+                          onClick={() => handleKick(p.playerId)}
+                        >
+                          <X size={12} />
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              );
+            })}
             {Array.from({ length: emptySeatsCount }).map((_, idx) => (
               <div key={`empty-${idx}`} className="prv-player-chip prv-empty-seat">
                 <span className="prv-seat-badge">{room.players.length + idx + 1}.</span>
@@ -431,7 +571,11 @@ export const PrivateRoomLobby: React.FC<{
             ))}
           </div>
 
-          {room.isHost ? (
+          {isSettling ? (
+            <div className="prv-guest-wait">
+              <Sparkles size={15} /> Finalizing match settlement… Returning room to ready state…
+            </div>
+          ) : room.isHost ? (
             <button
               type="button"
               className="prv-primary-btn"
@@ -439,14 +583,58 @@ export const PrivateRoomLobby: React.FC<{
               onClick={handleStart}
             >
               <Play size={15} />
-              {busy ? 'Starting Table…' : room.players.length < 2 ? 'Waiting for at least 1 friend to join…' : `Start Game (${room.players.length} Players)`}
+              {busy
+                ? 'Starting Table…'
+                : room.players.length < 2
+                  ? 'Waiting for at least 1 friend to join…'
+                  : !allGuestsReady
+                    ? `Waiting for Ready (${readyGuestsCount}/${nonHostPlayers.length})…`
+                    : hostNeedsStake
+                      ? `Start Match (${room.players.length}P) · ₹${room.stakeTier}`
+                      : `Start Game (${room.players.length} Players)`}
             </button>
           ) : (
-            <div className="prv-guest-wait">
-              <Sparkles size={15} /> Waiting for host <strong>{room.hostDisplayName}</strong> to start the game…
+            <div className="prv-guest-actions">
+              <button
+                type="button"
+                className={me?.ready ? 'prv-ready-btn is-ready' : 'prv-primary-btn'}
+                disabled={busy || room.status !== 'WAITING'}
+                onClick={handleToggleReady}
+              >
+                {me?.ready ? (
+                  <>
+                    <Check size={15} /> Ready ✓ (Tap to Unready)
+                  </>
+                ) : guestNeedsStake ? (
+                  <>
+                    <Sparkles size={15} /> Ready · ₹{room.stakeTier}
+                  </>
+                ) : (
+                  <>
+                    <Check size={15} /> Ready
+                  </>
+                )}
+              </button>
+              <div className="prv-guest-wait">
+                <Sparkles size={15} />{' '}
+                {me?.ready ? (
+                  <>
+                    You are Ready! Waiting for host <strong>{room.hostDisplayName}</strong> to start…
+                  </>
+                ) : (
+                  <>
+                    Tap <strong>Ready</strong> when you are set to play
+                  </>
+                )}
+              </div>
             </div>
           )}
         </div>
+
+        <InsufficientBalanceModal
+          info={insufficientBalance}
+          onClose={() => setInsufficientBalance(null)}
+        />
       </div>
     );
   }
@@ -702,7 +890,7 @@ export const PrivateRoomLobby: React.FC<{
                   type="button"
                   className="prv-recent-item"
                   onClick={() => {
-                    if (r.status === 'RUNNING' && r.tableId) enterAssignedTable(r.tableId);
+                    if (r.status === 'RUNNING' && !r.matchSettling && r.tableId) enterAssignedTable(r.tableId);
                     else { setRoom(r); onSelectRoomCode(r.roomCode); }
                   }}
                 >

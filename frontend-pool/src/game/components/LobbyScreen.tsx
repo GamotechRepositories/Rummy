@@ -141,6 +141,7 @@ export const LobbyScreen: React.FC = () => {
     avatarId,
     setAvatarId,
     setHasJoinedTable,
+    setPendingFreshDealTableId,
     connectionStatus,
     playerId,
     autoMatchmakePending,
@@ -222,14 +223,23 @@ export const LobbyScreen: React.FC = () => {
   // ── LOBBY TABS: Cash Games vs Private Room ───────────────────
   const [lobbyTab, setLobbyTab] = useState<'CASH' | 'PRIVATE'>(() => {
     try {
-      if (sessionStorage.getItem('rummy_open_private_tab') === '1') {
+      if (sessionStorage.getItem('rummy_open_private_tab') === '1' || sessionStorage.getItem('rummy_open_private_room')) {
         sessionStorage.removeItem('rummy_open_private_tab');
         return 'PRIVATE';
       }
     } catch { /* ignore */ }
     return 'CASH';
   });
-  const [activePrivateRoomCode, setActivePrivateRoomCode] = useState<string | null>(null);
+  const [activePrivateRoomCode, setActivePrivateRoomCode] = useState<string | null>(() => {
+    try {
+      const code = sessionStorage.getItem('rummy_open_private_room');
+      if (code) {
+        sessionStorage.removeItem('rummy_open_private_room');
+        return code;
+      }
+    } catch { /* ignore */ }
+    return null;
+  });
   const inWaitingLobby =
     lobbyTab === 'PRIVATE' && activePrivateRoomCode !== null;
 
@@ -437,6 +447,7 @@ export const LobbyScreen: React.FC = () => {
       setIsMatchmaking(false);
       setMmTicketId(null);
       soundEngine.play('deal');
+      setPendingFreshDealTableId(ticketData.matchedTableId);
       setSession(ticketData.matchedTableId, playerId, name);
       setHasJoinedTable(true);
       if (ticketData.matchedServerId) {

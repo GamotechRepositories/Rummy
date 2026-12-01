@@ -126,7 +126,49 @@ public class PrivateRoomController {
         try {
             String reqPlayerId = (body != null && body.get("playerId") != null) ? String.valueOf(body.get("playerId")) : null;
             String playerId = AuthenticatedPlayer.resolve(request, reqPlayerId);
-            return ResponseEntity.ok(roomService.leaveRoom(roomCode, playerId));
+            boolean explicitClose = body != null && Boolean.TRUE.equals(body.get("close"));
+            return ResponseEntity.ok(roomService.leaveRoom(roomCode, playerId, explicitClose));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/{roomCode}/ready")
+    public ResponseEntity<?> ready(
+            HttpServletRequest request,
+            @PathVariable String roomCode,
+            @RequestBody(required = false) Map<String, Object> body) {
+        String playerId = null;
+        try {
+            String reqPlayerId = (body != null && body.get("playerId") != null) ? String.valueOf(body.get("playerId")) : null;
+            playerId = AuthenticatedPlayer.resolve(request, reqPlayerId);
+            Boolean targetReady = (body != null && body.get("ready") instanceof Boolean b) ? b : null;
+            return ResponseEntity.ok(roomService.setReady(roomCode, playerId, targetReady));
+        } catch (InsufficientBalanceException e) {
+            return ResponseEntity.status(HttpStatus.PAYMENT_REQUIRED).body(Map.of(
+                    "success", false,
+                    "error", "INSUFFICIENT_BALANCE",
+                    "message", "Insufficient wallet balance to ready up for this private room match."
+            ));
+        } catch (OperatorWalletException e) {
+            if (e.isSessionInvalid()) {
+                return OperatorController.sessionInvalidResponse(operatorLaunches, playerId, e);
+            }
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("success", false, "message", e.getMessage()));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/{roomCode}/return")
+    public ResponseEntity<?> returnToLobby(
+            HttpServletRequest request,
+            @PathVariable String roomCode,
+            @RequestBody(required = false) Map<String, Object> body) {
+        try {
+            String reqPlayerId = (body != null && body.get("playerId") != null) ? String.valueOf(body.get("playerId")) : null;
+            String playerId = AuthenticatedPlayer.resolve(request, reqPlayerId);
+            return ResponseEntity.ok(roomService.returnToLobby(roomCode, playerId));
         } catch (IllegalArgumentException | IllegalStateException e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }
@@ -155,10 +197,22 @@ public class PrivateRoomController {
             HttpServletRequest request,
             @PathVariable String roomCode,
             @RequestBody(required = false) Map<String, Object> body) {
+        String playerId = null;
         try {
             String reqPlayerId = (body != null && body.get("playerId") != null) ? String.valueOf(body.get("playerId")) : null;
-            String playerId = AuthenticatedPlayer.resolve(request, reqPlayerId);
+            playerId = AuthenticatedPlayer.resolve(request, reqPlayerId);
             return ResponseEntity.ok(roomService.startRoom(roomCode, playerId));
+        } catch (InsufficientBalanceException e) {
+            return ResponseEntity.status(HttpStatus.PAYMENT_REQUIRED).body(Map.of(
+                    "success", false,
+                    "error", "INSUFFICIENT_BALANCE",
+                    "message", "Insufficient wallet balance to start the next match in this private room."
+            ));
+        } catch (OperatorWalletException e) {
+            if (e.isSessionInvalid()) {
+                return OperatorController.sessionInvalidResponse(operatorLaunches, playerId, e);
+            }
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("success", false, "message", e.getMessage()));
         } catch (IllegalArgumentException | IllegalStateException e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         }

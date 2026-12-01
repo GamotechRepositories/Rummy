@@ -429,8 +429,9 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
                 }
             }
             case "START_GAME" -> {
-                if (tableId.startsWith(TOURNAMENT_TABLE_PREFIX) && tableActor.isTournamentAutoStart()) {
-                    // Server schedules and starts tournament rounds cleanly for all seated players.
+                if ((tableId.startsWith(TOURNAMENT_TABLE_PREFIX) || tableId.startsWith(PRIVATE_TABLE_PREFIX))
+                        && tableActor.isTournamentAutoStart()) {
+                    // Server coordinates and starts tournament / private room tables once players connect.
                     return;
                 }
                 // Next deals are dealt by the server; a finished match must never be restarted by a client.

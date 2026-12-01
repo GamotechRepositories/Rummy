@@ -337,7 +337,8 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
 
   const isScheduledTournament = Boolean(tableId && tableId.startsWith('TBL_TRN_'));
   const isPrivateRoom = Boolean(tableId && tableId.startsWith('TBL_PRV_'));
-  const privateRoomCode = isPrivateRoom && tableId ? tableId.slice('TBL_PRV_'.length) : '';
+  const privateRoomCode = isPrivateRoom && tableId ? tableId.slice('TBL_PRV_'.length).split('_')[0] : '';
+  const [returningToRoom, setReturningToRoom] = useState(false);
 
   const isCompleted = gameState?.gameStatus === 'COMPLETED';
   const winnerId = gameState?.winnerId;
@@ -408,7 +409,7 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
     };
 
     pollTournament();
-    const id = setInterval(pollTournament, 1500);
+    const id = setInterval(pollTournament, 1000);
     return () => {
       cancelled = true;
       clearInterval(id);
@@ -630,6 +631,44 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
     void socketClient.leaveTableAndDisconnect();
   };
 
+  const handleLeavePrivateRoom = async () => {
+    if (returningToRoom) return;
+    setReturningToRoom(true);
+    soundEngine.play('click');
+    if (privateRoomCode && playerId) {
+      try {
+        await authFetch(`${getApiBaseUrl()}/api/rooms/${encodeURIComponent(privateRoomCode)}/leave`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ playerId, close: false }),
+        });
+      } catch {
+        // Ignore network errors when leaving finished table
+      }
+    }
+    await socketClient.leaveTableAndDisconnect();
+  };
+
+  const handleReturnToRoomLobby = async () => {
+    if (!privateRoomCode || returningToRoom) return;
+    setReturningToRoom(true);
+    soundEngine.play('click');
+    try {
+      await authFetch(`${getApiBaseUrl()}/api/rooms/${encodeURIComponent(privateRoomCode)}/return`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId }),
+      });
+    } catch {
+      // PrivateRoomLobby will retry /return upon mount
+    }
+    try {
+      sessionStorage.setItem('rummy_open_private_tab', '1');
+      sessionStorage.setItem('rummy_open_private_room', privateRoomCode);
+    } catch { /* ignore */ }
+    await socketClient.leaveTableAndDisconnect();
+  };
+
   const computePlayerSettlement = (p: (typeof allPlayers)[number]) => {
     const playerDetail = gameSettlement?.playerDetails?.[p.playerId];
     const isSettledWinner = playerDetail
@@ -823,7 +862,8 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
           <button
             type="button"
             className="stake-back"
-            onClick={handleLeave}
+            disabled={returningToRoom}
+            onClick={isPrivateRoom && !isIntermediateDeal ? handleLeavePrivateRoom : handleLeave}
             title="Leave table and return to lobby"
           >
             <span className="stake-back-icon" aria-hidden="true">
@@ -1628,24 +1668,12 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
           <button
             type="button"
             className="res-btn-leave"
-            onClick={handleLeave}
+            disabled={returningToRoom}
+            onClick={isPrivateRoom && !isIntermediateDeal ? handleLeavePrivateRoom : handleLeave}
           >
             <LogOut size={15} />
-            Leave Table
+            {isPrivateRoom && !isIntermediateDeal ? 'Leave Room' : 'Leave Table'}
           </button>
-
-          {isPrivateRoom && !isIntermediateDeal && (
-            <button
-              type="button"
-              className="res-btn-secondary"
-              onClick={() => {
-                try { sessionStorage.setItem('rummy_open_private_tab', '1'); } catch { /* ignore */ }
-                handleLeave();
-              }}
-            >
-              Rematch / Private Room
-            </button>
-          )}
 
           {isPool && gameState?.canRejoin && (
             <button
@@ -1681,6 +1709,16 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
               <RotateCcw size={15} className="his-spin" />
               Next Deal Starting ({dealCountdown}s)
             </div>
+          ) : isPrivateRoom ? (
+            <button
+              type="button"
+              className="stake-play-btn res-btn-primary"
+              disabled={returningToRoom}
+              onClick={handleReturnToRoomLobby}
+            >
+              <RotateCcw size={16} />
+              {returningToRoom ? 'Returning to Room…' : 'Back to Room Lobby'}
+            </button>
           ) : !isScheduledTournament ? (
             <button
               type="button"

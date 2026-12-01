@@ -46,6 +46,7 @@ public class TableManager {
     private StakeEscrowService escrows;
     private SettlementService settlements;
     private volatile java.util.function.Consumer<String> tournamentTableFinishedListener;
+    private volatile java.util.function.Consumer<String> privateRoomTableFinishedListener;
 
     private final int maxTables;
     private final Duration finishedGrace;
@@ -103,6 +104,7 @@ public class TableManager {
             actor.setEscrows(escrows);
             actor.setSettlements(settlements);
             actor.setTournamentTableFinishedListener(tournamentTableFinishedListener);
+            actor.setPrivateRoomTableFinishedListener(privateRoomTableFinishedListener);
             return actor;
         });
     }
@@ -111,6 +113,13 @@ public class TableManager {
         this.tournamentTableFinishedListener = listener;
         for (TableActor actor : tables.values()) {
             actor.setTournamentTableFinishedListener(listener);
+        }
+    }
+
+    public void setPrivateRoomTableFinishedListener(java.util.function.Consumer<String> listener) {
+        this.privateRoomTableFinishedListener = listener;
+        for (TableActor actor : tables.values()) {
+            actor.setPrivateRoomTableFinishedListener(listener);
         }
     }
 
@@ -140,6 +149,7 @@ public class TableManager {
         actor.setEscrows(escrows);
         actor.setSettlements(settlements);
         actor.setTournamentTableFinishedListener(tournamentTableFinishedListener);
+        actor.setPrivateRoomTableFinishedListener(privateRoomTableFinishedListener);
         actor.applySnapshot(snapshot);
         TableActor existing = tables.putIfAbsent(snapshot.tableId(), actor);
         if (existing != null) {

@@ -61,6 +61,9 @@ public class PrivateRoomService {
         this.tableManager = tableManager;
         this.walletService = walletService;
         this.routingRegistry = routingRegistry;
+        if (this.tableManager != null) {
+            this.tableManager.setPrivateRoomTableFinishedListener(this::onTableFinished);
+        }
     }
 
     @Autowired(required = false)
@@ -106,10 +109,10 @@ public class PrivateRoomService {
                 : Math.max(2, Math.min(6, requestedMaxPlayers));
 
         String roomCode = generateUniqueCode();
-        String tableId = "TBL_PRV_" + roomCode;
+        String tableId = tableIdForMatch(roomCode, 1);
         String safeName = (hostDisplayName != null && !hostDisplayName.isBlank()) ? hostDisplayName : hostPlayerId;
 
-        String escrowKey = "PRV_" + roomCode + "_" + hostPlayerId;
+        String escrowKey = matchEscrowKey(roomCode, 1, hostPlayerId);
         escrowPlayerStake(hostPlayerId, stakeTier, escrowKey, canonicalRuleset, roomCode);
 
         PrivateRoomDocument doc = new PrivateRoomDocument();
@@ -121,6 +124,7 @@ public class PrivateRoomService {
         doc.setMaxPlayers(maxPlayers);
         doc.setStakeTier(stakeTier);
         doc.setStatus("WAITING");
+        doc.setMatchNumber(1);
         doc.setGrossCollectionRs(stakeTier);
         doc.setCreatedAt(Instant.now());
         doc.setExpiresAt(Instant.now().plus(ROOM_EXPIRY_MINUTES, ChronoUnit.MINUTES));
@@ -132,6 +136,8 @@ public class PrivateRoomService {
         host.setEntryTxnId(escrowKey);
         host.setDebitedAmount(stakeTier);
         host.setRefunded(false);
+        host.setReady(true);
+        host.setReturnedToLobby(true);
         host.setJoinedAt(Instant.now());
         doc.getPlayers().add(host);
 
@@ -167,11 +173,19 @@ public class PrivateRoomService {
             }
         }
 
+        syncIfRunning(doc);
         if (!"WAITING".equals(doc.getStatus())) {
             throw new IllegalStateException("Room " + roomCode + " is no longer accepting players (" + doc.getStatus() + ").");
         }
-        boolean alreadyIn = doc.getPlayers().stream().anyMatch(p -> p.getPlayerId().equals(playerId));
-        if (alreadyIn) {
+        Optional<PrivateRoomDocument.RoomPlayer> existingOpt = doc.getPlayers().stream()
+                .filter(p -> p.getPlayerId().equals(playerId))
+                .findFirst();
+        if (existingOpt.isPresent()) {
+            PrivateRoomDocument.RoomPlayer existing = existingOpt.get();
+            if (!existing.isReturnedToLobby()) {
+                existing.setReturnedToLobby(true);
+                roomRepo.save(doc);
+            }
             return Map.of("success", true, "room", toView(doc, playerId));
         }
         ensureNoOtherWaitingRoom(playerId, roomCode);
@@ -180,7 +194,7 @@ public class PrivateRoomService {
         }
 
         String safeName = (displayName != null && !displayName.isBlank()) ? displayName : playerId;
-        String escrowKey = "PRV_" + roomCode + "_" + playerId;
+        String escrowKey = matchEscrowKey(roomCode, doc.getMatchNumber(), playerId);
         escrowPlayerStake(playerId, doc.getStakeTier(), escrowKey, doc.getRulesetId(), roomCode);
 
         PrivateRoomDocument.RoomPlayer rp = new PrivateRoomDocument.RoomPlayer();
@@ -190,6 +204,8 @@ public class PrivateRoomService {
         rp.setEntryTxnId(escrowKey);
         rp.setDebitedAmount(doc.getStakeTier());
         rp.setRefunded(false);
+        rp.setReady(false);
+        rp.setReturnedToLobby(true);
         rp.setJoinedAt(Instant.now());
         doc.getPlayers().add(rp);
         doc.setGrossCollectionRs(doc.getGrossCollectionRs() + doc.getStakeTier());
@@ -201,22 +217,124 @@ public class PrivateRoomService {
         return Map.of("success", true, "room", toView(doc, playerId));
     }
 
-    public synchronized Map<String, Object> leaveRoom(String rawCode, String playerId) {
+    public synchronized Map<String, Object> setReady(String rawCode, String playerId, Boolean requestedReady) {
         String roomCode = normalizeCode(rawCode);
         PrivateRoomDocument doc = roomRepo.findByRoomCode(roomCode)
                 .orElseThrow(() -> new IllegalArgumentException("Room not found: " + roomCode));
 
+        syncIfRunning(doc);
         if (!"WAITING".equals(doc.getStatus())) {
+            throw new IllegalStateException("Cannot change ready status while room is " + doc.getStatus());
+        }
+
+        PrivateRoomDocument.RoomPlayer rp = doc.getPlayers().stream()
+                .filter(p -> p.getPlayerId().equals(playerId))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("You are not seated in room " + roomCode));
+
+        rp.setReturnedToLobby(true);
+
+        boolean isHost = doc.getHostPlayerId().equals(playerId);
+        boolean targetReady = isHost || (requestedReady != null ? requestedReady : !rp.isReady());
+
+        if (targetReady && doc.getStakeTier() > 0 && (rp.getDebitedAmount() <= 0 || rp.isRefunded())) {
+            String escrowKey = matchEscrowKey(roomCode, doc.getMatchNumber(), playerId);
+            escrowPlayerStake(playerId, doc.getStakeTier(), escrowKey, doc.getRulesetId(), roomCode);
+            rp.setEntryTxnId(escrowKey);
+            rp.setDebitedAmount(doc.getStakeTier());
+            rp.setRefunded(false);
+            doc.setGrossCollectionRs(doc.getGrossCollectionRs() + doc.getStakeTier());
+        }
+
+        rp.setReady(targetReady);
+        roomRepo.save(doc);
+        log.info("[PrivateRoom] Player {} in room {} (match #{}) ready={}",
+                playerId, roomCode, doc.getMatchNumber(), targetReady);
+
+        return Map.of("success", true, "room", toView(doc, playerId));
+    }
+
+    public synchronized Map<String, Object> returnToLobby(String rawCode, String playerId) {
+        String roomCode = normalizeCode(rawCode);
+        PrivateRoomDocument doc = roomRepo.findByRoomCode(roomCode)
+                .orElseThrow(() -> new IllegalArgumentException("Room not found: " + roomCode));
+
+        syncIfRunning(doc);
+
+        if ("WAITING".equals(doc.getStatus())) {
+            doc.getPlayers().stream()
+                    .filter(p -> p.getPlayerId().equals(playerId))
+                    .findFirst()
+                    .ifPresent(rp -> {
+                        if (!rp.isReturnedToLobby()) {
+                            rp.setReturnedToLobby(true);
+                            roomRepo.save(doc);
+                        }
+                    });
+        }
+        return Map.of("success", true, "room", toView(doc, playerId));
+    }
+
+    public synchronized Map<String, Object> leaveRoom(String rawCode, String playerId) {
+        return leaveRoom(rawCode, playerId, false);
+    }
+
+    public synchronized Map<String, Object> leaveRoom(String rawCode, String playerId, boolean explicitClose) {
+        String roomCode = normalizeCode(rawCode);
+        PrivateRoomDocument doc = roomRepo.findByRoomCode(roomCode)
+                .orElseThrow(() -> new IllegalArgumentException("Room not found: " + roomCode));
+
+        syncIfRunning(doc);
+
+        if (!"WAITING".equals(doc.getStatus())) {
+            if ("COMPLETED".equals(doc.getStatus()) || "CANCELLED".equals(doc.getStatus()) || "EXPIRED".equals(doc.getStatus())) {
+                return Map.of("success", true, "room", toView(doc, playerId));
+            }
             throw new IllegalStateException("Cannot leave a room that is already " + doc.getStatus());
         }
 
+        boolean cancelled = removeOrTransferOnLeave(doc, playerId, explicitClose);
+        roomRepo.save(doc);
+        if (cancelled) {
+            return Map.of("success", true, "cancelled", true, "room", toView(doc, playerId));
+        }
+        return Map.of("success", true, "room", toView(doc, playerId));
+    }
+
+    private boolean removeOrTransferOnLeave(PrivateRoomDocument doc, String playerId, boolean explicitClose) {
+        Instant now = Instant.now();
         if (doc.getHostPlayerId().equals(playerId)) {
+            Optional<PrivateRoomDocument.RoomPlayer> hostOpt = doc.getPlayers().stream()
+                    .filter(p -> p.getPlayerId().equals(playerId))
+                    .findFirst();
+            List<PrivateRoomDocument.RoomPlayer> returnedOthers = doc.getPlayers().stream()
+                    .filter(p -> !p.getPlayerId().equals(playerId) && p.isReturnedToLobby())
+                    .toList();
+
+            if (!explicitClose && doc.getMatchNumber() >= 2 && !returnedOthers.isEmpty()) {
+                if (hostOpt.isPresent()) {
+                    PrivateRoomDocument.RoomPlayer host = hostOpt.get();
+                    refundSinglePlayer(doc, host, "Left private room between matches");
+                    doc.getPlayers().remove(host);
+                    doc.setGrossCollectionRs(Math.max(0, doc.getGrossCollectionRs() - host.getDebitedAmount()));
+                }
+                for (int i = 0; i < doc.getPlayers().size(); i++) {
+                    doc.getPlayers().get(i).setSeat(i);
+                }
+                PrivateRoomDocument.RoomPlayer newHost = returnedOthers.get(0);
+                doc.setHostPlayerId(newHost.getPlayerId());
+                doc.setHostDisplayName(newHost.getDisplayName());
+                newHost.setReady(true);
+                log.info("[PrivateRoom] Host {} left room {} after match; transferred host to {}",
+                        playerId, doc.getRoomCode(), newHost.getPlayerId());
+                return false;
+            }
+
             doc.setStatus("CANCELLED");
             doc.setCancelledReason("Host closed the room before start.");
-            doc.setFinishedAt(Instant.now());
+            doc.setFinishedAt(now);
             refundAllUnrefunded(doc, "Host closed private room");
-            roomRepo.save(doc);
-            return Map.of("success", true, "cancelled", true, "room", toView(doc, playerId));
+            return true;
         }
 
         Optional<PrivateRoomDocument.RoomPlayer> targetOpt = doc.getPlayers().stream()
@@ -230,9 +348,8 @@ public class PrivateRoomService {
                 doc.getPlayers().get(i).setSeat(i);
             }
             doc.setGrossCollectionRs(Math.max(0, doc.getGrossCollectionRs() - rp.getDebitedAmount()));
-            roomRepo.save(doc);
         }
-        return Map.of("success", true, "room", toView(doc, playerId));
+        return false;
     }
 
     public synchronized Map<String, Object> kickPlayer(String rawCode, String hostPlayerId, String targetPlayerId) {
@@ -240,6 +357,7 @@ public class PrivateRoomService {
         PrivateRoomDocument doc = roomRepo.findByRoomCode(roomCode)
                 .orElseThrow(() -> new IllegalArgumentException("Room not found: " + roomCode));
 
+        syncIfRunning(doc);
         if (!doc.getHostPlayerId().equals(hostPlayerId)) {
             throw new IllegalStateException("Only the room host can kick players.");
         }
@@ -270,8 +388,20 @@ public class PrivateRoomService {
     private void ensureNoOtherWaitingRoom(String playerId, String allowedRoomCode) {
         List<PrivateRoomDocument> mine = roomRepo.findByPlayersPlayerIdOrderByCreatedAtDesc(playerId);
         for (PrivateRoomDocument d : mine) {
+            if (d.getParentRoomCode() != null) {
+                continue;
+            }
             if ("WAITING".equals(d.getStatus())
                     && (allowedRoomCode == null || !allowedRoomCode.equals(d.getRoomCode()))) {
+                PrivateRoomDocument.RoomPlayer rp = d.getPlayers().stream()
+                        .filter(p -> p.getPlayerId().equals(playerId))
+                        .findFirst()
+                        .orElse(null);
+                if (d.getMatchNumber() >= 2 && rp != null && !rp.isReturnedToLobby() && !rp.isReady() && rp.getDebitedAmount() <= 0) {
+                    removeOrTransferOnLeave(d, playerId, false);
+                    roomRepo.save(d);
+                    continue;
+                }
                 throw new IllegalStateException(
                         "You are already in an active waiting room (" + d.getRoomCode() + "). Leave or close it first.");
             }
@@ -283,6 +413,7 @@ public class PrivateRoomService {
         PrivateRoomDocument doc = roomRepo.findByRoomCode(roomCode)
                 .orElseThrow(() -> new IllegalArgumentException("Room not found: " + roomCode));
 
+        syncIfRunning(doc);
         if (!doc.getHostPlayerId().equals(playerId)) {
             throw new IllegalStateException("Only the room host can start the game.");
         }
@@ -291,6 +422,39 @@ public class PrivateRoomService {
         }
         if (doc.getPlayers().size() < 2) {
             throw new IllegalStateException("At least 2 players are required to start the room.");
+        }
+
+        List<String> unreadyNames = doc.getPlayers().stream()
+                .filter(p -> !p.getPlayerId().equals(doc.getHostPlayerId()) && !p.isReady())
+                .map(p -> p.getDisplayName() != null && !p.getDisplayName().isBlank() ? p.getDisplayName() : p.getPlayerId())
+                .toList();
+        if (!unreadyNames.isEmpty()) {
+            throw new IllegalStateException("Waiting for players to Ready up: " + String.join(", ", unreadyNames));
+        }
+
+        if (doc.getStakeTier() > 0) {
+            for (PrivateRoomDocument.RoomPlayer rp : doc.getPlayers()) {
+                if (rp.getDebitedAmount() <= 0 || rp.isRefunded()) {
+                    if (!rp.getPlayerId().equals(doc.getHostPlayerId())) {
+                        throw new IllegalStateException("Player " + rp.getDisplayName() + " has not paid the match stake.");
+                    }
+                    String escrowKey = matchEscrowKey(roomCode, doc.getMatchNumber(), rp.getPlayerId());
+                    escrowPlayerStake(rp.getPlayerId(), doc.getStakeTier(), escrowKey, doc.getRulesetId(), roomCode);
+                    rp.setEntryTxnId(escrowKey);
+                    rp.setDebitedAmount(doc.getStakeTier());
+                    rp.setRefunded(false);
+                    rp.setReady(true);
+                    doc.setGrossCollectionRs(doc.getGrossCollectionRs() + doc.getStakeTier());
+                }
+            }
+        }
+        PrivateRoomDocument.RoomPlayer hostPlayer = doc.getPlayers().stream()
+                .filter(p -> p.getPlayerId().equals(doc.getHostPlayerId()))
+                .findFirst()
+                .orElse(null);
+        if (hostPlayer != null) {
+            hostPlayer.setReady(true);
+            hostPlayer.setReturnedToLobby(true);
         }
 
         RummyRules rules = RulesetRegistry.getRuleset(doc.getRulesetId()).orElseGet(PointsRummyRules::new);
@@ -327,6 +491,7 @@ public class PrivateRoomService {
                     Instant.now()
             ), "PRV_READY");
         }
+        actor.armPrivateRoomStart(5);
 
         doc.setStatus("RUNNING");
         doc.setStartedAt(Instant.now());
@@ -338,10 +503,11 @@ public class PrivateRoomService {
         return Map.of("success", true, "tableId", tableId, "room", toView(doc, playerId));
     }
 
-    public Map<String, Object> getRoom(String rawCode, String playerId) {
+    public synchronized Map<String, Object> getRoom(String rawCode, String playerId) {
         String roomCode = normalizeCode(rawCode);
         PrivateRoomDocument doc = roomRepo.findByRoomCode(roomCode)
                 .orElseThrow(() -> new IllegalArgumentException("Room not found: " + roomCode));
+        syncIfRunning(doc);
         return Map.of("success", true, "room", toView(doc, playerId));
     }
 
@@ -349,7 +515,7 @@ public class PrivateRoomService {
         return listMyRooms(playerId, null);
     }
 
-    public List<Map<String, Object>> listMyRooms(String playerId, String rulesetsCsv) {
+    public synchronized List<Map<String, Object>> listMyRooms(String playerId, String rulesetsCsv) {
         Set<String> allowedRulesets = null;
         if (rulesetsCsv != null && !rulesetsCsv.isBlank()) {
             allowedRulesets = new HashSet<>();
@@ -362,14 +528,38 @@ public class PrivateRoomService {
         }
         Set<String> filterSet = allowedRulesets;
         return roomRepo.findByPlayersPlayerIdOrderByCreatedAtDesc(playerId).stream()
+                .filter(d -> d.getParentRoomCode() == null)
                 .filter(d -> filterSet == null || filterSet.isEmpty() || (d.getRulesetId() != null && filterSet.contains(d.getRulesetId().toUpperCase(Locale.ROOT))))
                 .limit(20)
-                .map(d -> toView(d, playerId))
+                .map(d -> {
+                    syncIfRunning(d);
+                    return toView(d, playerId);
+                })
                 .toList();
     }
 
+    public synchronized void onTableFinished(String tableId) {
+        if (tableId == null || !tableId.startsWith("TBL_PRV_")) {
+            return;
+        }
+        Optional<PrivateRoomDocument> opt = roomRepo.findByTableId(tableId);
+        if (opt == null || opt.isEmpty()) {
+            return;
+        }
+        PrivateRoomDocument doc = opt.get();
+        if ("RUNNING".equals(doc.getStatus())) {
+            syncRunningRoom(doc, Instant.now());
+        }
+    }
+
+    private void syncIfRunning(PrivateRoomDocument doc) {
+        if (doc != null && "RUNNING".equals(doc.getStatus())) {
+            syncRunningRoom(doc, Instant.now());
+        }
+    }
+
     @Scheduled(fixedDelay = 3000)
-    public void tickPrivateRooms() {
+    public synchronized void tickPrivateRooms() {
         List<PrivateRoomDocument> active = roomRepo.findByStatusIn(List.of("WAITING", "RUNNING", "CANCELLED"));
         Instant now = Instant.now();
 
@@ -434,10 +624,16 @@ public class PrivateRoomService {
 
         TableActor actor = actorOpt.get();
         GameSettlementResult settlement = actor.getLastSettlement();
+        if (settlement == null && doc.getStakeTier() > 0 && actor.isMatchFinished() && walletService != null) {
+            String gameId = actor.getState().getGameId();
+            if (gameId != null) {
+                settlement = walletService.getSettlement(gameId);
+            }
+        }
         if (settlement != null) {
-            applySettlementToRoom(doc, settlement, actor, now);
-            roomRepo.save(doc);
-        } else if ("ABORTED".equals(actor.getState().getStatus().name())) {
+            archiveCompletedMatchAndResetToLobby(doc, settlement, actor, settlement.winnerPlayerId(), now);
+        } else if ("ABORTED".equals(actor.getState().getStatus().name())
+                || (actor.isMatchFinished() && !"COMPLETED".equals(actor.getState().getStatus().name()))) {
             doc.setStatus("CANCELLED");
             doc.setCancelledReason("Table aborted");
             doc.setFinishedAt(now);
@@ -445,10 +641,10 @@ public class PrivateRoomService {
             roomRepo.save(doc);
         } else if (doc.getStakeTier() == 0
                 && (actor.getTournamentWinnerId() != null || "COMPLETED".equals(actor.getState().getStatus().name()))) {
-            doc.setStatus("COMPLETED");
-            doc.setWinnerPlayerId(actor.getTournamentWinnerId());
-            doc.setFinishedAt(now);
-            roomRepo.save(doc);
+            String winnerId = actor.getTournamentWinnerId() != null
+                    ? actor.getTournamentWinnerId()
+                    : actor.getState().getWinnerPlayerId();
+            archiveCompletedMatchAndResetToLobby(doc, null, actor, winnerId, now);
         }
     }
 
@@ -478,15 +674,136 @@ public class PrivateRoomService {
             }
         }
         GameSettlementResult cached = walletService != null && gameId != null ? walletService.getSettlement(gameId) : null;
-        if (cached != null) {
-            applySettlementToRoom(doc, cached, null, completed.getFinishedAt() != null ? completed.getFinishedAt() : now);
-        } else {
-            doc.setStatus("COMPLETED");
-            doc.setWinnerPlayerId(completed.getWinnerPlayerId());
-            doc.setFinishedAt(completed.getFinishedAt() != null ? completed.getFinishedAt() : now);
-        }
-        roomRepo.save(doc);
+        Instant finishedAt = completed.getFinishedAt() != null ? completed.getFinishedAt() : now;
+        String winnerId = cached != null ? cached.winnerPlayerId() : completed.getWinnerPlayerId();
+        archiveCompletedMatchAndResetToLobby(doc, cached, null, winnerId, finishedAt);
         return true;
+    }
+
+    private void archiveCompletedMatchAndResetToLobby(
+            PrivateRoomDocument doc,
+            GameSettlementResult settlement,
+            TableActor actor,
+            String fallbackWinnerId,
+            Instant now
+    ) {
+        if (settlement != null) {
+            applySettlementToRoom(doc, settlement, actor, now);
+        } else {
+            String winId = fallbackWinnerId;
+            String winName = resolveWinnerName(doc, actor, winId);
+            doc.setWinnerPlayerId(winId);
+            doc.setWinnerDisplayName(winName);
+            doc.setStatus("COMPLETED");
+            doc.setFinishedAt(now);
+        }
+
+        int completedMatchNo = Math.max(1, doc.getMatchNumber());
+        String archiveCode = doc.getRoomCode() + "#M" + completedMatchNo;
+        if (roomRepo.findByRoomCode(archiveCode).isEmpty()) {
+            PrivateRoomDocument archive = new PrivateRoomDocument();
+            archive.setRoomCode(archiveCode);
+            archive.setParentRoomCode(doc.getRoomCode());
+            archive.setMatchNumber(completedMatchNo);
+            archive.setTableId(doc.getTableId());
+            archive.setHostPlayerId(doc.getHostPlayerId());
+            archive.setHostDisplayName(doc.getHostDisplayName());
+            archive.setRulesetId(doc.getRulesetId());
+            archive.setMaxPlayers(doc.getMaxPlayers());
+            archive.setStakeTier(doc.getStakeTier());
+            archive.setStatus("COMPLETED");
+            archive.setGrossCollectionRs(doc.getGrossCollectionRs());
+            archive.setPlatformRakeRs(doc.getPlatformRakeRs());
+            archive.setRakeRate(doc.getRakeRate());
+            archive.setWinnerPayoutRs(doc.getWinnerPayoutRs());
+            archive.setRefundedTotalRs(doc.getRefundedTotalRs());
+            archive.setWinnerPlayerId(doc.getWinnerPlayerId());
+            archive.setWinnerDisplayName(doc.getWinnerDisplayName());
+            archive.setCreatedAt(doc.getStartedAt() != null ? doc.getStartedAt() : doc.getCreatedAt());
+            archive.setExpiresAt(doc.getExpiresAt());
+            archive.setStartedAt(doc.getStartedAt());
+            archive.setFinishedAt(now);
+            List<PrivateRoomDocument.RoomPlayer> copiedPlayers = new ArrayList<>();
+            for (PrivateRoomDocument.RoomPlayer rp : doc.getPlayers()) {
+                PrivateRoomDocument.RoomPlayer copy = new PrivateRoomDocument.RoomPlayer();
+                copy.setPlayerId(rp.getPlayerId());
+                copy.setDisplayName(rp.getDisplayName());
+                copy.setSeat(rp.getSeat());
+                copy.setEntryTxnId(rp.getEntryTxnId());
+                copy.setDebitedAmount(rp.getDebitedAmount());
+                copy.setRefunded(rp.isRefunded());
+                copy.setPenaltyPoints(rp.getPenaltyPoints());
+                copy.setLossAmount(rp.getLossAmount());
+                copy.setRefundAmount(rp.getRefundAmount());
+                copy.setWinAmount(rp.getWinAmount());
+                copy.setNetWalletDelta(rp.getNetWalletDelta());
+                copy.setReady(rp.isReady());
+                copy.setReturnedToLobby(rp.isReturnedToLobby());
+                copy.setJoinedAt(rp.getJoinedAt());
+                copiedPlayers.add(copy);
+            }
+            archive.setPlayers(copiedPlayers);
+            roomRepo.save(archive);
+        }
+
+        // Preserve summary of the match that just finished for the lobby banner
+        doc.setLastMatchNumber(completedMatchNo);
+        doc.setLastWinnerPlayerId(doc.getWinnerPlayerId());
+        doc.setLastWinnerDisplayName(doc.getWinnerDisplayName());
+        doc.setLastWinnerPayoutRs(doc.getWinnerPayoutRs());
+
+        // Reset the room back to PUBG-style WAITING lobby for the next match
+        int nextMatchNo = completedMatchNo + 1;
+        doc.setMatchNumber(nextMatchNo);
+        doc.setTableId(tableIdForMatch(doc.getRoomCode(), nextMatchNo));
+        doc.setStatus("WAITING");
+        doc.setCancelledReason(null);
+        doc.setExpiresAt(now.plus(ROOM_EXPIRY_MINUTES, ChronoUnit.MINUTES));
+        doc.setStartedAt(null);
+        doc.setFinishedAt(null);
+        doc.setGrossCollectionRs(0);
+        doc.setPlatformRakeRs(0);
+        doc.setRakeRate(0);
+        doc.setWinnerPayoutRs(0);
+        doc.setRefundedTotalRs(0);
+        doc.setWinnerPlayerId(null);
+        doc.setWinnerDisplayName(null);
+
+        for (int i = 0; i < doc.getPlayers().size(); i++) {
+            PrivateRoomDocument.RoomPlayer rp = doc.getPlayers().get(i);
+            rp.setSeat(i);
+            rp.setEntryTxnId(null);
+            rp.setDebitedAmount(0);
+            rp.setRefunded(false);
+            rp.setPenaltyPoints(0);
+            rp.setLossAmount(0);
+            rp.setRefundAmount(0);
+            rp.setWinAmount(0);
+            rp.setNetWalletDelta(0);
+            rp.setReady(false);
+            rp.setReturnedToLobby(false);
+        }
+
+        roomRepo.save(doc);
+        log.info("[PrivateRoom] Archived match #{} of room {} ({}) and reset lobby to WAITING for match #{} -> {}",
+                completedMatchNo, doc.getRoomCode(), archiveCode, nextMatchNo, doc.getTableId());
+    }
+
+    private String resolveWinnerName(PrivateRoomDocument doc, TableActor actor, String winnerId) {
+        if (winnerId == null) return null;
+        if (actor != null) {
+            String fromActor = actor.getState().getPlayers().stream()
+                    .filter(p -> winnerId.equals(p.getPlayerId()))
+                    .map(PlayerState::getDisplayName)
+                    .findFirst()
+                    .orElse(null);
+            if (fromActor != null) return fromActor;
+        }
+        return doc.getPlayers().stream()
+                .filter(p -> winnerId.equals(p.getPlayerId()))
+                .map(PrivateRoomDocument.RoomPlayer::getDisplayName)
+                .findFirst()
+                .orElse(winnerId);
     }
 
     private void applySettlementToRoom(PrivateRoomDocument doc, GameSettlementResult settlement, TableActor actor, Instant now) {
@@ -610,7 +927,27 @@ public class PrivateRoomService {
         return raw.trim().toUpperCase();
     }
 
+    private static String tableIdForMatch(String roomCode, int matchNumber) {
+        return matchNumber <= 1 ? ("TBL_PRV_" + roomCode) : ("TBL_PRV_" + roomCode + "_M" + matchNumber);
+    }
+
+    private static String matchEscrowKey(String roomCode, int matchNumber, String playerId) {
+        return matchNumber <= 1
+                ? ("PRV_" + roomCode + "_" + playerId)
+                : ("PRV_" + roomCode + "_M" + matchNumber + "_" + playerId);
+    }
+
     private Map<String, Object> toView(PrivateRoomDocument doc, String viewerId) {
+        boolean matchSettling = false;
+        if ("RUNNING".equals(doc.getStatus()) && doc.getTableId() != null && tableManager != null) {
+            matchSettling = tableManager.getTable(doc.getTableId())
+                    .map(TableActor::isMatchFinished)
+                    .orElse(false);
+        }
+        boolean allGuestsReady = doc.getPlayers().size() >= 2 && doc.getPlayers().stream()
+                .filter(p -> !p.getPlayerId().equals(doc.getHostPlayerId()))
+                .allMatch(PrivateRoomDocument.RoomPlayer::isReady);
+
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("roomCode", doc.getRoomCode());
         m.put("tableId", doc.getTableId());
@@ -620,6 +957,9 @@ public class PrivateRoomService {
         m.put("maxPlayers", doc.getMaxPlayers());
         m.put("stakeTier", doc.getStakeTier());
         m.put("status", doc.getStatus());
+        m.put("matchNumber", Math.max(1, doc.getMatchNumber()));
+        m.put("allReady", allGuestsReady);
+        m.put("matchSettling", matchSettling);
         m.put("isHost", viewerId != null && viewerId.equals(doc.getHostPlayerId()));
         m.put("players", doc.getPlayers());
         m.put("grossCollectionRs", doc.getGrossCollectionRs());
@@ -627,6 +967,10 @@ public class PrivateRoomService {
         m.put("winnerPayoutRs", doc.getWinnerPayoutRs());
         m.put("winnerPlayerId", doc.getWinnerPlayerId());
         m.put("winnerDisplayName", doc.getWinnerDisplayName());
+        m.put("lastMatchNumber", doc.getLastMatchNumber());
+        m.put("lastWinnerPlayerId", doc.getLastWinnerPlayerId());
+        m.put("lastWinnerDisplayName", doc.getLastWinnerDisplayName());
+        m.put("lastWinnerPayoutRs", doc.getLastWinnerPayoutRs());
         m.put("createdAt", doc.getCreatedAt());
         m.put("expiresAt", doc.getExpiresAt());
         m.put("startedAt", doc.getStartedAt());

@@ -90,6 +90,8 @@ public final class TableActor {
     private volatile boolean tournamentResultRecorded;
     private volatile java.util.function.Consumer<String> tournamentTableFinishedListener;
     private final java.util.concurrent.atomic.AtomicBoolean tournamentFinishNotified = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private volatile java.util.function.Consumer<String> privateRoomTableFinishedListener;
+    private final java.util.concurrent.atomic.AtomicBoolean privateRoomFinishNotified = new java.util.concurrent.atomic.AtomicBoolean(false);
     private boolean tournamentAutoStart;
     private ScheduledFuture<?> tournamentStartFuture;
     private boolean tournamentFastStartArmed;
@@ -367,6 +369,7 @@ public final class TableActor {
                 Map.of("reason", reason, "refunded", stakeTier > 0,
                         "message", "Game was cancelled for server maintenance."
                                 + (stakeTier > 0 ? " Your entry fee has been refunded." : ""))));
+        notifyPrivateRoomTableFinishedIfNeeded();
         log.warn("[TableActor:{}] Match aborted ({}); entries refunded", tableId, reason);
     }
 
@@ -1451,8 +1454,16 @@ public final class TableActor {
         this.tournamentResultRecorded = true;
     }
 
+    public synchronized boolean isMatchFinished() {
+        return matchFinishedAt != null;
+    }
+
     public void setTournamentTableFinishedListener(java.util.function.Consumer<String> listener) {
         this.tournamentTableFinishedListener = listener;
+    }
+
+    public void setPrivateRoomTableFinishedListener(java.util.function.Consumer<String> listener) {
+        this.privateRoomTableFinishedListener = listener;
     }
 
     public synchronized boolean isTournamentAutoStart() {
@@ -1474,6 +1485,14 @@ public final class TableActor {
         }
         long delayMs = Math.max(250L, maxWaitSeconds * 1000L);
         scheduleTournamentStartDelayMillis(delayMs);
+    }
+
+    /**
+     * Arms server-managed auto-start for a private room table so joined players finish
+     * connecting to the table WebSocket and all see the initial deal animation together.
+     */
+    public synchronized void armPrivateRoomStart(int maxWaitSeconds) {
+        armTournamentStart(maxWaitSeconds);
     }
 
     private boolean allTournamentHumansConnected() {
@@ -1499,7 +1518,7 @@ public final class TableActor {
             return;
         }
         tournamentFastStartArmed = true;
-        scheduleTournamentStartDelayMillis(400L);
+        scheduleTournamentStartDelayMillis(650L);
     }
 
     private void scheduleTournamentStartDelayMillis(long delayMs) {
@@ -1539,7 +1558,8 @@ public final class TableActor {
                 now
         ), "TRN_AUTO_START");
         if (res.isSuccess()) {
-            log.info("[TableActor:{}] Auto-started tournament table with {} players", tableId, state.getPlayers().size());
+            String kind = tableId != null && tableId.startsWith("TBL_PRV_") ? "private room" : "tournament";
+            log.info("[TableActor:{}] Auto-started {} table with {} players", tableId, kind, state.getPlayers().size());
         }
     }
 
@@ -1561,6 +1581,24 @@ public final class TableActor {
         });
     }
 
+    private void notifyPrivateRoomTableFinishedIfNeeded() {
+        if (tableId == null || !tableId.startsWith("TBL_PRV_")) {
+            return;
+        }
+        java.util.function.Consumer<String> listener = this.privateRoomTableFinishedListener;
+        if (listener == null || !privateRoomFinishNotified.compareAndSet(false, true)) {
+            return;
+        }
+        String finishedTableId = this.tableId;
+        vThreadExecutor.submit(() -> {
+            try {
+                listener.accept(finishedTableId);
+            } catch (Exception e) {
+                log.warn("[TableActor:{}] Private room completion callback failed: {}", finishedTableId, e.getMessage());
+            }
+        });
+    }
+
     /** Ends the match and queues its payout; players get {@code GAME_SETTLEMENT} once it is paid. */
     private void settleMatchWallet(String winnerId, Map<String, Integer> finalScores, String requestId) {
         settleMatchWallet(winnerId, finalScores, requestId, null);
@@ -1572,6 +1610,7 @@ public final class TableActor {
         mutations++;
         notifyTournamentTableFinishedIfNeeded();
         if (walletService == null || stakeTier <= 0 || settlements == null) {
+            notifyPrivateRoomTableFinishedIfNeeded();
             return;
         }
         List<String> playerIds = state.getPlayers().stream().map(PlayerState::getPlayerId).toList();
@@ -1603,6 +1642,7 @@ public final class TableActor {
         if (!destroyed) {
             broadcastMessage(WsServerMessage.of("GAME_SETTLEMENT", requestId, tableId, state.getSequence(), result));
         }
+        notifyPrivateRoomTableFinishedIfNeeded();
     }
 
     private synchronized void onSettlementCancelled(String requestId) {
@@ -1611,6 +1651,7 @@ public final class TableActor {
                     Map.of("reason", "server connection lost", "refunded", true,
                             "message", "This game was cancelled after a server connection problem. Your entry fee has been refunded.")));
         }
+        notifyPrivateRoomTableFinishedIfNeeded();
     }
 
     synchronized void startNextDeal() {

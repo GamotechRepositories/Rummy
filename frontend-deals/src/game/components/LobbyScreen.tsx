@@ -138,10 +138,12 @@ export const LobbyScreen: React.FC = () => {
   const {
     displayName,
     setSession,
+    switchTableSession,
     setDisplayName,
     avatarId,
     setAvatarId,
     setHasJoinedTable,
+    setPendingFreshDealTableId,
     connectionStatus,
     playerId,
     autoMatchmakePending,
@@ -223,7 +225,7 @@ export const LobbyScreen: React.FC = () => {
   // ── LOBBY TABS: Cash Games vs Tournaments vs Private Room ───────────────────
   const [lobbyTab, setLobbyTab] = useState<'CASH' | 'TOURNAMENTS' | 'PRIVATE'>(() => {
     try {
-      if (sessionStorage.getItem('rummy_open_private_tab') === '1') {
+      if (sessionStorage.getItem('rummy_open_private_tab') === '1' || sessionStorage.getItem('rummy_open_private_room')) {
         sessionStorage.removeItem('rummy_open_private_tab');
         return 'PRIVATE';
       }
@@ -231,7 +233,90 @@ export const LobbyScreen: React.FC = () => {
     return 'CASH';
   });
   const [waitingTournamentId, setWaitingTournamentId] = useState<string | null>(null);
-  const [activePrivateRoomCode, setActivePrivateRoomCode] = useState<string | null>(null);
+  const [hasPendingTournament, setHasPendingTournament] = useState<boolean>(() => {
+    try { return sessionStorage.getItem('rummy_pending_tournament') === '1'; } catch { return false; }
+  });
+  const handlePendingTournamentChange = useCallback((pending: boolean) => {
+    setHasPendingTournament(pending);
+    try {
+      if (pending) sessionStorage.setItem('rummy_pending_tournament', '1');
+      else sessionStorage.removeItem('rummy_pending_tournament');
+    } catch { /* ignore */ }
+  }, []);
+  const backgroundJoinedTableRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const onTournamentTab = currentPage === 'SELECT_VARIANT' && lobbyTab === 'TOURNAMENTS';
+    if (!playerId || onTournamentTab || (!waitingTournamentId && !hasPendingTournament)) {
+      return;
+    }
+    let cancelled = false;
+    const pollAssigned = async () => {
+      try {
+        const res = await authFetch(`${getApiBaseUrl()}/api/tournaments?playerId=${encodeURIComponent(playerId)}`);
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        const list = (data.tournaments || []) as Array<{
+          tournamentId: string;
+          isRegistered?: boolean;
+          assignedTableId?: string | null;
+          status?: string;
+          eliminated?: boolean;
+          waitingForNextRound?: boolean;
+          awaitingNextRoundSchedule?: boolean;
+        }>;
+        const assigned = list.find((t) => t.isRegistered && t.assignedTableId);
+        if (assigned?.assignedTableId && backgroundJoinedTableRef.current !== assigned.assignedTableId) {
+          backgroundJoinedTableRef.current = assigned.assignedTableId;
+          soundEngine.play('deal');
+          switchTableSession(assigned.assignedTableId);
+          socketClient.joinNextTournamentTable();
+          return;
+        }
+        const stillPending = list.some((t) => t.isRegistered && ['REGISTERING', 'STARTING', 'RUNNING'].includes(t.status || ''));
+        if (!stillPending) {
+          handlePendingTournamentChange(false);
+        }
+        if (waitingTournamentId) {
+          const item = list.find((t) => t.tournamentId === waitingTournamentId);
+          if (
+            !item ||
+            item.status === 'CANCELLED' ||
+            item.status === 'COMPLETED' ||
+            item.eliminated ||
+            item.waitingForNextRound ||
+            item.awaitingNextRoundSchedule ||
+            (item.status !== 'STARTING' && item.status !== 'RUNNING')
+          ) {
+            setWaitingTournamentId(null);
+          }
+        }
+      } catch { /* silent retry */ }
+    };
+    void pollAssigned();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void pollAssigned();
+    };
+    const id = window.setInterval(() => void pollAssigned(), 1500);
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [playerId, currentPage, lobbyTab, waitingTournamentId, hasPendingTournament, switchTableSession, handlePendingTournamentChange]);
+  const [activePrivateRoomCode, setActivePrivateRoomCode] = useState<string | null>(() => {
+    try {
+      const code = sessionStorage.getItem('rummy_open_private_room');
+      if (code) {
+        sessionStorage.removeItem('rummy_open_private_room');
+        return code;
+      }
+    } catch { /* ignore */ }
+    return null;
+  });
   const inWaitingLobby =
     (lobbyTab === 'TOURNAMENTS' && waitingTournamentId !== null) ||
     (lobbyTab === 'PRIVATE' && activePrivateRoomCode !== null);
@@ -440,6 +525,7 @@ export const LobbyScreen: React.FC = () => {
       setIsMatchmaking(false);
       setMmTicketId(null);
       soundEngine.play('deal');
+      setPendingFreshDealTableId(ticketData.matchedTableId);
       setSession(ticketData.matchedTableId, playerId, name);
       setHasJoinedTable(true);
       if (ticketData.matchedServerId) {
@@ -767,6 +853,7 @@ export const LobbyScreen: React.FC = () => {
                 operatorId={undefined}
                 activeWaitingId={waitingTournamentId}
                 onSelectWaitingId={setWaitingTournamentId}
+                onHasPendingTournamentChange={handlePendingTournamentChange}
               />
             )}
 
