@@ -13,6 +13,7 @@ interface CardViewProps {
   onDragEnd?: (e: React.DragEvent<HTMLDivElement>) => void;
   className?: string;
   size?: 'normal' | 'small' | 'large';
+  disableId?: boolean;
 }
 
 const SUIT_SYMBOLS: Record<Suit, string> = {
@@ -51,6 +52,7 @@ export const CardView: React.FC<CardViewProps> = React.memo(({
   onDragEnd,
   className = '',
   size = 'normal',
+  disableId = false,
 }) => {
   const isRed = card.suit === 'HEARTS' || card.suit === 'DIAMONDS';
   const suitChar = SUIT_SYMBOLS[card.suit] || '';
@@ -73,7 +75,7 @@ export const CardView: React.FC<CardViewProps> = React.memo(({
 
   return (
     <div
-      id={`card-${card.instanceId}`}
+      id={disableId ? undefined : `card-${card.instanceId}`}
       className={[
         'rummy-card',
         size !== 'normal' ? `rummy-card--${size}` : '',

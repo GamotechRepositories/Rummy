@@ -4,10 +4,12 @@ import {
   computeDealFlightVectors,
   DEAL_FLIGHT_MS as FLIGHT_MS,
   DEAL_STAGGER_MS as STAGGER_MS,
+  getTableRotationDegrees,
   HANDS_LEFT_PCT,
   HANDS_TOP_PCT,
   HANDS_X,
   HANDS_Y,
+  measurePoint,
   type DealFlyVector as FlyCard,
   type DealTargetPoint,
 } from '../utils/dealAnimationGeometry';
@@ -33,72 +35,6 @@ type Props = {
 };
 
 
-
-function getTableRotationDegrees(): number {
-  if (typeof document === 'undefined') return 0;
-  try {
-    const root = document.getElementById('root');
-    if (root) {
-      const transform = window.getComputedStyle(root).transform;
-      if (transform && transform !== 'none') {
-        const m = new DOMMatrix(transform);
-        const deg = Math.round(Math.atan2(m.b, m.a) * (180 / Math.PI));
-        return (deg + 360) % 360;
-      }
-    }
-  } catch {
-    // fallback
-  }
-  if (document.body.classList.contains('simulated-flipped')) return 270;
-  if (document.body.classList.contains('simulated-landscape')) return 90;
-  return 0;
-}
-
-function measurePoint(
-  table: HTMLElement,
-  selector: string
-): { x: number; y: number } | null {
-  const el = table.querySelector(selector);
-  if (!el) return null;
-
-  const tableW = table.offsetWidth || table.clientWidth;
-  const tableH = table.offsetHeight || table.clientHeight;
-  const t = table.getBoundingClientRect();
-  const r = el.getBoundingClientRect();
-
-  const sx = r.left + r.width / 2;
-  const sy = r.top + r.height / 2;
-
-  const tcx = t.left + t.width / 2;
-  const tcy = t.top + t.height / 2;
-
-  const rotDeg = getTableRotationDegrees();
-
-  if (rotDeg === 0) {
-    return {
-      x: sx - t.left,
-      y: sy - t.top,
-    };
-  }
-
-  // When rotated (e.g. simulated-landscape on iPhone / auto-rotate off):
-  // Screen delta from table center
-  const dxScreen = sx - tcx;
-  const dyScreen = sy - tcy;
-
-  // Unrotate screen deltas back into table's local coordinate space
-  const rad = (rotDeg * Math.PI) / 180;
-  const cos = Math.cos(rad);
-  const sin = Math.sin(rad);
-
-  const localDx = dxScreen * cos + dyScreen * sin;
-  const localDy = -dxScreen * sin + dyScreen * cos;
-
-  return {
-    x: tableW / 2 + localDx,
-    y: tableH / 2 + localDy,
-  };
-}
 
 export const DealAnimation: React.FC<Props> = ({
   active,

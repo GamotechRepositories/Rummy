@@ -29,7 +29,14 @@ const DeckSlotText: React.FC<{ text: string }> = ({ text }) => {
 };
 
 export const TableCenter: React.FC = () => {
-  const { gameState, selectedCardIds, setDeclareModalOpen, clearSelection, dealInProgress } = useGameStore();
+  const {
+    gameState,
+    selectedCardIds,
+    setDeclareModalOpen,
+    clearSelection,
+    dealInProgress,
+    pendingDiscardOverlay,
+  } = useGameStore();
   const [showDiscardHistory, setShowDiscardHistory] = useState(false);
 
   if (!gameState) return null;
@@ -42,6 +49,11 @@ export const TableCenter: React.FC = () => {
     isMyTurn,
     discardHistory = [],
   } = gameState;
+
+  const displayTopDiscard =
+    pendingDiscardOverlay && topDiscard && pendingDiscardOverlay.cardId === topDiscard.instanceId
+      ? pendingDiscardOverlay.prevTopDiscard
+      : topDiscard;
 
   const waiting = gameState.gameStatus === 'WAITING_FOR_PLAYERS';
   const canDraw = !dealInProgress && isDrawPhase(isMyTurn, turnPhase);
@@ -130,7 +142,7 @@ export const TableCenter: React.FC = () => {
               type="button"
               id="pile-discard"
               className={`deck-open${canTakeOpen || canDiscardHere ? ' is-active' : ''}${
-                topDiscard ? '' : ' is-empty'
+                displayTopDiscard ? '' : ' is-empty'
               }`}
               onClick={() => {
                 if (canDraw) handleDrawDiscard();
@@ -138,8 +150,8 @@ export const TableCenter: React.FC = () => {
               }}
               aria-label="Open discard pile"
             >
-              {topDiscard ? (
-                <CardView card={topDiscard} wildJoker={cutJoker} size="normal" />
+              {displayTopDiscard ? (
+                <CardView card={displayTopDiscard} wildJoker={cutJoker} size="normal" />
               ) : (
                 <DeckSlotText text="Empty" />
               )}

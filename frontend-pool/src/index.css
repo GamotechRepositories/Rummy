@@ -957,7 +957,8 @@ h1, h2, h3, h4, .font-display {
 .casino-table-stage > .table-perimeter-seats,
 .casino-table-stage > .table-center-wrap,
 .casino-table-stage > .table-player-station,
-.casino-table-stage > .deal-anim-layer {
+.casino-table-stage > .deal-anim-layer,
+.casino-table-stage > .turn-fly-layer {
   /* Shrink with both width AND height so landscape short screens stay readable */
   --card-w: clamp(20px, min(4.2cqw, 7.2cqh), 58px);
   --card-h: calc(var(--card-w) * 1.4);
@@ -3791,6 +3792,63 @@ h1, h2, h3, h4, .font-display {
 .casino-table.deal-in-progress .table-center-wrap {
   opacity: 0.45;
   transition: opacity 0.25s ease;
+}
+
+/* ========== TURN DRAW / DISCARD CARD FLIGHT ========== */
+.turn-fly-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 41;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.turn-fly-card {
+  position: absolute;
+  width: calc(var(--card-w) * 0.88);
+  height: calc(var(--card-h) * 0.88);
+  margin-left: calc(var(--card-w) * -0.44);
+  margin-top: calc(var(--card-h) * -0.44);
+  transform-origin: 50% 50%;
+  animation-name: turnCardFly;
+  animation-duration: 340ms;
+  animation-timing-function: cubic-bezier(0.22, 0.72, 0.24, 1);
+  animation-fill-mode: both;
+  will-change: transform, opacity;
+  filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.52));
+}
+
+.turn-fly-face {
+  width: 100% !important;
+  height: 100% !important;
+  margin: 0 !important;
+  pointer-events: none !important;
+}
+
+.turn-fly-face--back {
+  border-radius: 6px !important;
+}
+
+@keyframes turnCardFly {
+  0% {
+    opacity: 0.95;
+    transform: translate(0, 0) rotate(0deg) scale(var(--fly-scale-start, 0.92));
+  }
+
+  48% {
+    opacity: 1;
+    transform: translate(var(--fly-mx), var(--fly-my)) rotate(var(--fly-rot-mid, 4deg)) scale(1.06);
+  }
+
+  88% {
+    opacity: 1;
+    transform: translate(var(--fly-dx), var(--fly-dy)) rotate(var(--fly-rot, 0deg)) scale(var(--fly-scale-end, 0.86));
+  }
+
+  100% {
+    opacity: 0;
+    transform: translate(var(--fly-dx), var(--fly-dy)) rotate(var(--fly-rot, 0deg)) scale(var(--fly-scale-end, 0.8));
+  }
 }
 
 .deal-arrive-row {

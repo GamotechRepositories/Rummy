@@ -50,11 +50,13 @@ interface GameStoreState {
   sessionInvalidInfo: SessionInvalidDetail | null;
   simulatedLandscape: boolean;
   simulatedFlipped: boolean;
+  pendingDiscardOverlay: { cardId: string; prevTopDiscard: CardInstance | null } | null;
 
   // Actions
   setWalletBalance: (balance: number | null) => void;
   setSimulatedLandscape: (enabled: boolean) => void;
   toggleSimulatedFlipped: () => void;
+  setPendingDiscardOverlay: (overlay: { cardId: string; prevTopDiscard: CardInstance | null } | null) => void;
   setLaunchMeta: (meta: { currency?: string | null; lang?: string | null; closeUrl?: string | null }) => void;
   setSessionInvalidInfo: (info: SessionInvalidDetail | null) => void;
   setConnectionStatus: (status: 'DISCONNECTED' | 'CONNECTING' | 'CONNECTED' | 'RECONNECTING') => void;
@@ -233,6 +235,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   sessionInvalidInfo: null,
   simulatedLandscape: false,
   simulatedFlipped: false,
+  pendingDiscardOverlay: null,
 
   setWalletBalance: (balance) => set({ walletBalance: balance }),
   setSimulatedLandscape: (enabled) =>
@@ -245,6 +248,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     )),
   toggleSimulatedFlipped: () =>
     set((state) => ({ simulatedFlipped: !state.simulatedFlipped })),
+  setPendingDiscardOverlay: (overlay) => set({ pendingDiscardOverlay: overlay }),
   setLaunchMeta: (meta) =>
     set((state) => ({
       currency: meta.currency ? meta.currency : state.currency,
@@ -272,6 +276,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       dealInProgress: false,
       pendingFreshDealTableId: nextTableId,
       dealViewReceivedAtMs: null,
+      pendingDiscardOverlay: null,
       gameState: null,
       gameSettlement: null,
       groups: [],
@@ -334,6 +339,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       dealInProgress: false,
       pendingFreshDealTableId: null,
       dealViewReceivedAtMs: null,
+      pendingDiscardOverlay: null,
       gameState: null,
       gameSettlement: null,
       groups: [],
@@ -437,6 +443,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       isDeclareModalOpen: isNewDealOrGame || viewerDropped ? false : get().isDeclareModalOpen,
       lastKnownHand: nextLastKnown,
       dealViewReceivedAtMs: view.gameStatus === 'IN_PROGRESS' ? Date.now() : null,
+      pendingDiscardOverlay: isNewDealOrGame || view.gameStatus !== 'IN_PROGRESS' ? null : get().pendingDiscardOverlay,
       resumePending: false,
     });
   },
