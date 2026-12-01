@@ -128,7 +128,7 @@ export const ActionControls: React.FC = () => {
       return;
     }
     const cardId = selectedCardIds[0];
-    soundEngine.play('discard');
+    soundEngine.play('throw');
     clearSelection();
     socketClient.discard(cardId);
   };
@@ -158,7 +158,8 @@ export const ActionControls: React.FC = () => {
 
   const handleConfirmDrop = () => {
     setConfirmDropOpen(false);
-    soundEngine.play('lose');
+    soundEngine.play('drop');
+    soundEngine.playVoiceClip('dropped');
     socketClient.drop();
   };
 
@@ -179,7 +180,7 @@ export const ActionControls: React.FC = () => {
     } else {
       setJustDrawnFromDiscardId(null);
     }
-    soundEngine.play('draw');
+    soundEngine.play(source === 'DISCARD_PILE' ? 'pickOpen' : 'draw');
     clearSelection();
     socketClient.draw(source);
   };

@@ -58,6 +58,7 @@ export const GameBoard: React.FC = () => {
   const {
     tableId,
     gameState,
+    groups,
     connectionStatus,
     errorMessage,
     lastGameConfig,
@@ -121,6 +122,7 @@ export const GameBoard: React.FC = () => {
   const { simulatedLandscape, toggleFlip } = useLandscapeGate();
   const modalScroll = useModalScroll();
   const [menuOpen, setMenuOpen] = React.useState(false);
+  const [voiceOn, setVoiceOn] = React.useState(() => soundEngine.isVoiceEnabled());
   const [scoreboardOpen, setScoreboardOpen] = React.useState(false);
   const [resumeFailed, setResumeFailed] = React.useState(false);
   const [dealPlaying, setDealPlaying] = React.useState(false);
@@ -132,6 +134,41 @@ export const GameBoard: React.FC = () => {
   const prevTableIdRef = React.useRef<string | null>(null);
   const prevStatusRef = React.useRef<string | null>(null);
   const prevDealNumberRef = React.useRef<number | null>(null);
+  const pureSeqTrackRef = React.useRef<{
+    roundKey: string;
+    count: number;
+    announced: boolean;
+  } | null>(null);
+
+  React.useEffect(() => {
+    if (gameState?.gameStatus === 'IN_PROGRESS' && !dealPlaying) {
+      soundEngine.preloadVoicePack();
+    }
+  }, [gameState?.gameStatus, dealPlaying]);
+
+  React.useEffect(() => {
+    if (!gameState || gameState.gameStatus !== 'IN_PROGRESS' || dealPlaying || gameState.viewerDropped) {
+      pureSeqTrackRef.current = null;
+      return;
+    }
+    const roundKey = `${gameState.gameId}:${gameState.dealNumber ?? 1}`;
+    const pureCount = groups.filter((g) => g.groupType === 'PURE_SEQUENCE').length;
+    const prev = pureSeqTrackRef.current;
+    if (!prev || prev.roundKey !== roundKey) {
+      pureSeqTrackRef.current = {
+        roundKey,
+        count: pureCount,
+        announced: pureCount > 0,
+      };
+      return;
+    }
+    if (prev.count === 0 && pureCount > 0 && !prev.announced) {
+      prev.announced = true;
+      soundEngine.play('pureSeq');
+      soundEngine.playVoiceClip('pure_sequence');
+    }
+    prev.count = pureCount;
+  }, [gameState, dealPlaying, groups]);
 
   React.useEffect(() => {
     useGameStore.getState().setDealInProgress(dealPlaying);
@@ -849,6 +886,30 @@ export const GameBoard: React.FC = () => {
                 <div className="table-menu-row">
                   <span>Table ID</span>
                   <span className="table-menu-id">{gameState?.tableId ?? 'T1'}</span>
+                </div>
+                <div className="table-menu-row">
+                  <span>Card Callouts</span>
+                  <button
+                    type="button"
+                    style={{
+                      padding: '4px 12px',
+                      borderRadius: 999,
+                      border: `1px solid ${voiceOn ? 'rgba(52, 211, 153, 0.55)' : 'rgba(255, 255, 255, 0.18)'}`,
+                      background: voiceOn ? 'rgba(16, 185, 129, 0.18)' : 'rgba(255, 255, 255, 0.06)',
+                      color: voiceOn ? '#6ee7b7' : '#cbd5e1',
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                    onClick={() => {
+                      const next = soundEngine.toggleVoice();
+                      setVoiceOn(next);
+                      soundEngine.play('click');
+                    }}
+                    aria-pressed={voiceOn}
+                  >
+                    {voiceOn ? 'On' : 'Off'}
+                  </button>
                 </div>
                 {(gameState?.gameStatus === 'IN_PROGRESS' || gameState?.gameStatus === 'SHOWDOWN') && gameState?.viewerStatus === 'ACTIVE' && (
                   <div className="table-menu-row">

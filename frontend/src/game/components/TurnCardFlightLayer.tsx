@@ -72,15 +72,38 @@ export const TurnCardFlightLayer: React.FC<TurnCardFlightLayerProps> = ({
       return;
     }
 
-    const move = detectTurnCardTransition(prevView, gameState, dealPlaying);
-    if (!move) return;
+    const isPageHidden = typeof document !== 'undefined' && document.hidden;
 
-    if (typeof document !== 'undefined' && document.hidden) {
-      return;
+    if (
+      !isPageHidden &&
+      !dealPlaying &&
+      prevView &&
+      prevView.gameStatus === 'IN_PROGRESS' &&
+      prevView.gameId === gameState.gameId &&
+      prevView.dealNumber === gameState.dealNumber
+    ) {
+      const newlyDroppedOpponent = gameState.opponents.some((opp) => {
+        if (opp.status !== 'DROPPED') return false;
+        const prevOpp = prevView.opponents.find((p) => p.playerId === opp.playerId);
+        return Boolean(prevOpp && prevOpp.status !== 'DROPPED');
+      });
+      if (newlyDroppedOpponent) {
+        soundEngine.play('drop');
+        soundEngine.playVoiceClip('dropped');
+      }
     }
 
+    const move = detectTurnCardTransition(prevView, gameState, dealPlaying);
+    if (!move || isPageHidden) return;
+
     if (!move.isSelf) {
-      soundEngine.play(move.kind === 'DISCARD' ? 'discard' : 'draw');
+      const launchSound =
+        move.kind === 'DISCARD'
+          ? 'throw'
+          : move.kind === 'DRAW_OPEN'
+            ? 'pickOpen'
+            : 'draw';
+      soundEngine.play(launchSound);
     }
 
     if (move.kind === 'DISCARD' && move.faceUpCard) {
@@ -135,9 +158,11 @@ export const TurnCardFlightLayer: React.FC<TurnCardFlightLayerProps> = ({
       setFlights((prev) => [...prev.slice(-4), flight]);
 
       if (move.kind === 'DISCARD' && move.faceUpCard) {
+        const landedCard = move.faceUpCard;
         const revealTimer = window.setTimeout(() => {
           timeoutsRef.current.delete(revealTimer);
           clearDiscardOverlayIfMatching(move);
+          soundEngine.playCardCallout(landedCard);
         }, Math.max(0, TURN_FLIGHT_MS - 30));
         timeoutsRef.current.add(revealTimer);
       }

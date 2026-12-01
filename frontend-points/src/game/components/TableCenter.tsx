@@ -71,7 +71,7 @@ export const TableCenter: React.FC = () => {
 
   const handleDrawDiscard = () => {
     if (!canTakeOpen) return;
-    soundEngine.play('draw');
+    soundEngine.play('pickOpen');
     clearSelection();
     socketClient.draw('DISCARD_PILE');
   };
@@ -99,7 +99,7 @@ export const TableCenter: React.FC = () => {
       useGameStore.getState().setErrorMessage('Cannot discard the card you just picked from the open discard pile');
       return;
     }
-    soundEngine.play('discard');
+    soundEngine.play('throw');
     clearSelection();
     socketClient.discard(cardId);
   };

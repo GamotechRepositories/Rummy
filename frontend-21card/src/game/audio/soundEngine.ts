@@ -1,6 +1,8 @@
+import type { CardInstance } from '../types/game';
+import { resolveCardVoiceSlug, VOICE_EXTRA_SLUGS } from '../utils/cardVoice';
+
 /**
- * Lightweight Web Audio sound engine — no external audio files.
- * Soft casino-style beeps for card game feedback.
+ * Lightweight Web Audio + sample sound engine with casino SFX and voice callouts.
  */
 
 type SoundName =
@@ -8,7 +10,12 @@ type SoundName =
   | 'oldClick'
   | 'select'
   | 'draw'
+  | 'pickOpen'
+  | 'throw'
+  | 'land'
   | 'discard'
+  | 'drop'
+  | 'pureSeq'
   | 'group'
   | 'sort'
   | 'turn'
@@ -23,6 +30,7 @@ type SoundName =
   | 'declare';
 
 const MUTE_KEY = 'rummy_sound_muted';
+const VOICE_KEY = 'rummy_voice_enabled';
 
 const SOUND_FILES = {
   'coin-click': ['/sounds/mixkit-arcade-game-jump-coin-216.wav'],
@@ -36,6 +44,9 @@ const SOUND_FILES = {
   'slide-1': ['/sounds/card-slide.wav', '/sounds/card-slide.mp3'],
   'slide-2': ['/sounds/card-slide-2.wav', '/sounds/card-slide-2.mp3'],
   'fan': ['/sounds/card-fan.wav', '/sounds/card-fan.mp3'],
+  'pickOpen': ['/sounds/card-pick-open.wav'],
+  'drop': ['/sounds/card-drop.wav'],
+  'pureSeq': ['/sounds/pure-sequence.wav'],
   'declare': ['/sounds/alphix-game-over-417465.mp3'],
 } as const;
 
@@ -55,12 +66,21 @@ class SoundEngine {
   private lastLosePlay = 0;
   private lastDeclarePlay = 0;
   private lastSoundTimes: Partial<Record<SoundName, number>> = {};
+  private voiceEnabled = true;
+  private voiceBuffers: Map<string, AudioBuffer> = new Map();
+  private voiceLoading: Map<string, Promise<AudioBuffer | null>> = new Map();
+  private voicePreloadStarted = false;
+  private activeVoiceSource: AudioBufferSourceNode | null = null;
+  private activeVoiceAudio: HTMLAudioElement | null = null;
+  private voiceToken = 0;
 
   constructor() {
     try {
       this.muted = localStorage.getItem(MUTE_KEY) === '1';
+      this.voiceEnabled = localStorage.getItem(VOICE_KEY) !== '0';
     } catch {
       this.muted = false;
+      this.voiceEnabled = true;
     }
 
     // Pre-initialize HTML5 audio fallback pool for instant zero-latency clicks & end-game sounds
@@ -96,6 +116,7 @@ class SoundEngine {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
+    if (muted) this.stopActiveVoice();
     try {
       localStorage.setItem(MUTE_KEY, muted ? '1' : '0');
     } catch {
@@ -107,6 +128,153 @@ class SoundEngine {
   toggleMute(): boolean {
     this.setMuted(!this.muted);
     return this.muted;
+  }
+
+  isVoiceEnabled(): boolean {
+    return this.voiceEnabled;
+  }
+
+  setVoiceEnabled(enabled: boolean): void {
+    this.voiceEnabled = enabled;
+    if (!enabled) this.stopActiveVoice();
+    try {
+      localStorage.setItem(VOICE_KEY, enabled ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    if (enabled && !this.muted) this.play('click');
+  }
+
+  toggleVoice(): boolean {
+    this.setVoiceEnabled(!this.voiceEnabled);
+    return this.voiceEnabled;
+  }
+
+  private stopActiveVoice(): void {
+    if (this.activeVoiceSource) {
+      try {
+        this.activeVoiceSource.onended = null;
+        this.activeVoiceSource.stop();
+      } catch {
+        // already ended
+      }
+      this.activeVoiceSource = null;
+    }
+    if (this.activeVoiceAudio) {
+      try {
+        this.activeVoiceAudio.pause();
+        this.activeVoiceAudio.currentTime = 0;
+      } catch {
+        // ignore
+      }
+      this.activeVoiceAudio = null;
+    }
+  }
+
+  private loadVoiceBuffer(slug: string, ctx: AudioContext): Promise<AudioBuffer | null> {
+    const cached = this.voiceBuffers.get(slug);
+    if (cached) return Promise.resolve(cached);
+    const pending = this.voiceLoading.get(slug);
+    if (pending) return pending;
+
+    const task = fetch(`/sounds/voice/${encodeURIComponent(slug)}.mp3`)
+      .then((resp) => (resp.ok ? resp.arrayBuffer() : null))
+      .then((buf) => (buf ? ctx.decodeAudioData(buf) : null))
+      .then((decoded) => {
+        if (decoded) this.voiceBuffers.set(slug, decoded);
+        return decoded;
+      })
+      .catch(() => null)
+      .finally(() => {
+        this.voiceLoading.delete(slug);
+      });
+
+    this.voiceLoading.set(slug, task);
+    return task;
+  }
+
+  /** Preload voice clips lazily once user has interacted at the table. */
+  preloadVoicePack(): void {
+    if (this.voicePreloadStarted || !this.voiceEnabled || this.muted) return;
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    this.voicePreloadStarted = true;
+
+    const slugs: string[] = [...VOICE_EXTRA_SLUGS];
+    const ranks = ['ace', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'jack', 'queen', 'king'];
+    const suits = ['spades', 'hearts', 'diamonds', 'clubs'];
+    for (const r of ranks) {
+      for (const s of suits) {
+        slugs.push(`${r}_of_${s}`);
+      }
+    }
+
+    let cursor = 0;
+    const pump = () => {
+      if (cursor >= slugs.length) return;
+      const batch = slugs.slice(cursor, cursor + 4);
+      cursor += 4;
+      void Promise.all(batch.map((slug) => this.loadVoiceBuffer(slug, ctx))).then(() => {
+        if (cursor < slugs.length) {
+          setTimeout(pump, 150);
+        }
+      });
+    };
+    setTimeout(pump, 120);
+  }
+
+  /** Play a pre-recorded dealer voice clip cleanly (cancelling any overlapping callout). */
+  playVoiceClip(slug: string, volume = 0.74): void {
+    if (this.muted || !this.voiceEnabled || typeof window === 'undefined') return;
+    this.stopActiveVoice();
+    const token = ++this.voiceToken;
+    const ctx = this.ensureCtx();
+
+    if (ctx) {
+      if (ctx.state === 'suspended') void ctx.resume();
+      const cached = this.voiceBuffers.get(slug);
+      if (cached) {
+        const src = this.playBuffer(cached, { volume });
+        if (src) {
+          this.activeVoiceSource = src;
+          src.onended = () => {
+            if (this.activeVoiceSource === src) this.activeVoiceSource = null;
+          };
+        }
+        return;
+      }
+
+      void this.loadVoiceBuffer(slug, ctx).then((decoded) => {
+        if (!decoded || token !== this.voiceToken || this.muted || !this.voiceEnabled) return;
+        const src = this.playBuffer(decoded, { volume });
+        if (src) {
+          this.activeVoiceSource = src;
+          src.onended = () => {
+            if (this.activeVoiceSource === src) this.activeVoiceSource = null;
+          };
+        }
+      });
+      return;
+    }
+
+    if (typeof Audio !== 'undefined') {
+      try {
+        const audio = new Audio(`/sounds/voice/${encodeURIComponent(slug)}.mp3`);
+        audio.volume = Math.max(0, Math.min(1, volume));
+        this.activeVoiceAudio = audio;
+        void audio.play().catch(() => {});
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  /** Speak the thrown/discarded card aloud (e.g. "Ace of Spades", "Joker"). */
+  playCardCallout(card: CardInstance | null | undefined): void {
+    const slug = resolveCardVoiceSlug(card);
+    if (slug) {
+      this.playVoiceClip(slug, 0.76);
+    }
   }
 
   /** Call on first user gesture so browsers allow audio. */
@@ -204,23 +372,21 @@ class SoundEngine {
     this.synthCardSlide(ctx);
   }
 
-  /** Play crisp card placement / discard sound */
+  /** Play crisp card placement / discard sound (matches draw slide sound) */
   playCardPlace(): void {
-    if (this.muted) return;
-    const ctx = this.ensureCtx();
-    if (!ctx) return;
-    if (ctx.state === 'suspended') void ctx.resume();
+    this.playCardSlide();
+  }
 
-    const sample = this.sampleBuffers.get('slide-2') || this.sampleBuffers.get('slide-1');
+  private playSampleOrSynth(key: keyof typeof SOUND_FILES, volume: number, fallback: () => void): void {
+    const sample = this.sampleBuffers.get(key);
     if (sample) {
       this.playBuffer(sample, {
-        playbackRate: 0.98 + Math.random() * 0.08,
-        volume: 0.75,
+        playbackRate: 0.96 + Math.random() * 0.08,
+        volume,
       });
       return;
     }
-
-    this.sweep(ctx, 580, 240, 0.09, 0.1);
+    fallback();
   }
 
   /** Play card fan / shuffle flourish (e.g. when dealing completes) */
@@ -245,8 +411,8 @@ class SoundEngine {
   private playBuffer(
     buffer: AudioBuffer,
     opts: { playbackRate?: number; volume?: number } = {}
-  ): void {
-    if (!this.ctx) return;
+  ): AudioBufferSourceNode | null {
+    if (!this.ctx) return null;
     const src = this.ctx.createBufferSource();
     const gain = this.ctx.createGain();
     src.buffer = buffer;
@@ -257,6 +423,7 @@ class SoundEngine {
     src.connect(gain);
     gain.connect(this.ctx.destination);
     src.start();
+    return src;
   }
 
   private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
@@ -517,9 +684,14 @@ class SoundEngine {
   play(name: SoundName): void {
     if (this.muted) return;
     const now = performance.now();
-    // Debounce rapid identical sound triggers (especially draw, discard, tick)
+    // Debounce rapid identical sound triggers
     const lastTime = this.lastSoundTimes[name] ?? 0;
-    const cooldown = (name === 'draw' || name === 'discard') ? 220 : (name === 'tick' ? 30 : 40);
+    const cooldown =
+      name === 'draw' || name === 'discard' || name === 'throw' || name === 'land' || name === 'pickOpen'
+        ? 120
+        : name === 'tick'
+          ? 30
+          : 40;
     if (now - lastTime < cooldown) return;
     this.lastSoundTimes[name] = now;
 
@@ -538,10 +710,19 @@ class SoundEngine {
         this.tone(ctx, 660, 0.05, 'triangle', 0.07);
         break;
       case 'draw':
+      case 'throw':
+      case 'land':
+      case 'discard':
         this.playCardSlide();
         break;
-      case 'discard':
-        this.playCardPlace();
+      case 'pickOpen':
+        this.playSampleOrSynth('pickOpen', 0.72, () => this.playCardSlide());
+        break;
+      case 'drop':
+        this.playSampleOrSynth('drop', 0.78, () => this.sweep(ctx, 260, 110, 0.18, 0.1));
+        break;
+      case 'pureSeq':
+        this.playSampleOrSynth('pureSeq', 0.75, () => this.arpeggio(ctx, [587, 784, 988, 1175], 0.05, 0.08));
         break;
       case 'group':
         this.chord(ctx, [523, 659, 784], 0.14, 0.07);

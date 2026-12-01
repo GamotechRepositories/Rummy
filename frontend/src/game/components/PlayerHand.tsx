@@ -485,7 +485,7 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
                           useGameStore.getState().setErrorMessage('Cannot discard the card you just picked from the open discard pile');
                           return;
                         }
-                        soundEngine.play('discard');
+                        soundEngine.play('throw');
                         useGameStore.getState().clearSelection();
                         socketClient.discard(card.instanceId);
                       }}
