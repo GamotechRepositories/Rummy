@@ -70,6 +70,8 @@ export const GameBoard: React.FC = () => {
     setLaunchMeta,
     setSessionInvalidInfo,
     playerId,
+    autoSequenceEnabled,
+    toggleAutoSequence,
   } = useGameStore();
 
   useEffect(() => {
@@ -872,30 +874,46 @@ export const GameBoard: React.FC = () => {
                   <span>Table ID</span>
                   <span className="table-menu-id">{gameState?.tableId ?? 'T1'}</span>
                 </div>
-                <div className="table-menu-row">
-                  <span>Card Callouts</span>
-                  <button
-                    type="button"
-                    style={{
-                      padding: '4px 12px',
-                      borderRadius: 999,
-                      border: `1px solid ${voiceOn ? 'rgba(52, 211, 153, 0.55)' : 'rgba(255, 255, 255, 0.18)'}`,
-                      background: voiceOn ? 'rgba(16, 185, 129, 0.18)' : 'rgba(255, 255, 255, 0.06)',
-                      color: voiceOn ? '#6ee7b7' : '#cbd5e1',
-                      fontSize: 12,
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                    }}
-                    onClick={() => {
+                {[
+                  {
+                    label: 'Card Callouts',
+                    enabled: voiceOn,
+                    onClick: () => {
                       const next = soundEngine.toggleVoice();
                       setVoiceOn(next);
                       soundEngine.play('click');
-                    }}
-                    aria-pressed={voiceOn}
-                  >
-                    {voiceOn ? 'On' : 'Off'}
-                  </button>
-                </div>
+                    },
+                  },
+                  {
+                    label: 'Auto Sequence',
+                    enabled: autoSequenceEnabled,
+                    onClick: () => {
+                      toggleAutoSequence();
+                      soundEngine.play('click');
+                    },
+                  },
+                ].map(({ label, enabled, onClick }) => (
+                  <div key={label} className="table-menu-row">
+                    <span>{label}</span>
+                    <button
+                      type="button"
+                      style={{
+                        padding: '4px 12px',
+                        borderRadius: 999,
+                        border: `1px solid ${enabled ? 'rgba(52, 211, 153, 0.55)' : 'rgba(255, 255, 255, 0.18)'}`,
+                        background: enabled ? 'rgba(16, 185, 129, 0.18)' : 'rgba(255, 255, 255, 0.06)',
+                        color: enabled ? '#6ee7b7' : '#cbd5e1',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                      onClick={onClick}
+                      aria-pressed={enabled}
+                    >
+                      {enabled ? 'On' : 'Off'}
+                    </button>
+                  </div>
+                ))}
                 {(gameState?.gameStatus === 'IN_PROGRESS' || gameState?.gameStatus === 'SHOWDOWN') && gameState?.viewerStatus === 'ACTIVE' && (
                   <div className="table-menu-row">
                     <div className="table-menu-penalty-copy">

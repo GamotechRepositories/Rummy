@@ -2,6 +2,11 @@ import { create } from 'zustand';
 import type { CardInstance, GameSettlementResult, PlayerGameView, VisualCardGroup } from '../types/game';
 import { evaluateCardGroup, getCardScore } from '../rules/clientValidator';
 import {
+  autoMergeDrawnCards,
+  buildSmartSortedGroups,
+  orderGroupsValidLeft,
+} from '../rules/autoMeld';
+import {
   clearActiveSessionLocal,
   clearPersistedCardGroups,
   getOrCreatePlayerId,
@@ -49,11 +54,13 @@ interface GameStoreState {
   simulatedLandscape: boolean;
   simulatedFlipped: boolean;
   pendingDiscardOverlay: { cardId: string; prevTopDiscard: CardInstance | null } | null;
+  autoSequenceEnabled: boolean;
 
   // Actions
   setWalletBalance: (balance: number | null) => void;
   setSimulatedLandscape: (enabled: boolean) => void;
   toggleSimulatedFlipped: () => void;
+  toggleAutoSequence: () => boolean;
   setPendingDiscardOverlay: (overlay: { cardId: string; prevTopDiscard: CardInstance | null } | null) => void;
   setLaunchMeta: (meta: { currency?: string | null; lang?: string | null; closeUrl?: string | null }) => void;
   setSessionInvalidInfo: (info: SessionInvalidDetail | null) => void;
@@ -83,35 +90,22 @@ interface GameStoreState {
   setLastEventMessage: (msg: string | null) => void;
 }
 
-const SUIT_ORDER: Record<string, number> = {
-  SPADES: 0,
-  HEARTS: 1,
-  CLUBS: 2,
-  DIAMONDS: 3,
-  NONE: 4,
-};
+const AUTO_SEQUENCE_KEY = 'rummy_auto_sequence';
 
-const RANK_ORDER: Record<string, number> = {
-  ACE: 1,
-  TWO: 2,
-  THREE: 3,
-  FOUR: 4,
-  FIVE: 5,
-  SIX: 6,
-  SEVEN: 7,
-  EIGHT: 8,
-  NINE: 9,
-  TEN: 10,
-  JACK: 11,
-  QUEEN: 12,
-  KING: 13,
-  JOKER: 14,
-};
+function readAutoSequencePref(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(AUTO_SEQUENCE_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
 
 function organizeHandIntoGroups(
   existingGroups: VisualCardGroup[],
   hand: CardInstance[] | undefined | null,
-  wildJoker: CardInstance | null
+  wildJoker: CardInstance | null,
+  autoSequenceEnabled = true,
+  rulesetId?: string,
 ): VisualCardGroup[] {
   if (!hand || hand.length === 0) {
     return [];
@@ -142,7 +136,7 @@ function organizeHandIntoGroups(
     }
   }
 
-  // Any newly drawn or unclaimed cards go into a new group
+  // Any newly drawn or unclaimed cards auto-sequence if enabled (preserving already-valid melds)
   const unassigned: CardInstance[] = [];
   for (const c of hand) {
     if (!claimed.has(c.instanceId)) {
@@ -151,6 +145,9 @@ function organizeHandIntoGroups(
   }
 
   if (unassigned.length > 0) {
+    if (autoSequenceEnabled && newGroups.length > 0) {
+      return autoMergeDrawnCards(newGroups, unassigned, wildJoker, rulesetId);
+    }
     newGroups.push({
       id: 'grp_' + Date.now() + '_' + Math.random().toString(36).substring(2, 5),
       cards: unassigned,
@@ -160,7 +157,7 @@ function organizeHandIntoGroups(
   }
 
   return newGroups.length > 0
-    ? newGroups
+    ? orderGroupsValidLeft(newGroups)
     : [
         {
           id: 'grp_default',
@@ -234,6 +231,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   simulatedLandscape: false,
   simulatedFlipped: false,
   pendingDiscardOverlay: null,
+  autoSequenceEnabled: readAutoSequencePref(),
 
   setWalletBalance: (balance) => set({ walletBalance: balance }),
   setSimulatedLandscape: (enabled) =>
@@ -246,6 +244,18 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     )),
   toggleSimulatedFlipped: () =>
     set((state) => ({ simulatedFlipped: !state.simulatedFlipped })),
+  toggleAutoSequence: () => {
+    const next = !get().autoSequenceEnabled;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(AUTO_SEQUENCE_KEY, next ? '1' : '0');
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+    set({ autoSequenceEnabled: next });
+    return next;
+  },
   setPendingDiscardOverlay: (overlay) => set({ pendingDiscardOverlay: overlay }),
   setLaunchMeta: (meta) =>
     set((state) => ({
@@ -350,7 +360,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   updateGameState: (view) => {
-    const { groups, selectedCardIds, lastKnownHand, gameState: prevGameState } = get();
+    const {
+      groups,
+      selectedCardIds,
+      lastKnownHand,
+      gameState: prevGameState,
+      autoSequenceEnabled,
+      lastGameConfig,
+    } = get();
     const hand = normalizeHand(view.hand || []);
     const cutJoker = view.cutJoker ? normalizeCard(view.cutJoker) : null;
     const topDiscard = view.topDiscard ? normalizeCard(view.topDiscard) : null;
@@ -408,12 +425,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         ? groups
         : restoredGroups;
 
+    const effectiveRulesetId = view.rulesetId ?? lastGameConfig?.rulesetId;
     const updatedGroups =
       hand.length === 0
         ? (effectiveExistingGroups.length > 0
             ? effectiveExistingGroups
-            : organizeHandIntoGroups([], nextLastKnown, cutJoker))
-        : organizeHandIntoGroups(effectiveExistingGroups, hand, cutJoker);
+            : organizeHandIntoGroups([], nextLastKnown, cutJoker, autoSequenceEnabled, effectiveRulesetId))
+        : organizeHandIntoGroups(effectiveExistingGroups, hand, cutJoker, autoSequenceEnabled, effectiveRulesetId);
 
     const handIds = new Set(effectiveHand.map((c) => c.instanceId));
     const viewerDropped = view.viewerStatus === 'DROPPED' && (view.gameStatus === 'IN_PROGRESS' || view.gameStatus === 'SHOWDOWN');
@@ -501,14 +519,15 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       });
     }
 
+    const orderedGroups = orderGroupsValidLeft(remainingGroups);
     const { tableId } = get();
     const activeTable = gameState?.tableId || tableId;
     const activeGame = gameState?.gameId;
-    if (activeTable && remainingGroups.length > 0) {
-      persistCardGroups(activeTable, activeGame, remainingGroups, undefined, gameState?.dealNumber);
+    if (activeTable && orderedGroups.length > 0) {
+      persistCardGroups(activeTable, activeGame, orderedGroups, undefined, gameState?.dealNumber);
     }
 
-    set({ groups: remainingGroups, selectedCardIds: [] });
+    set({ groups: orderedGroups, selectedCardIds: [] });
   },
 
   moveCardsToGroup: (cardIds, targetGroupId) => {
@@ -575,13 +594,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }
     }
 
+    const orderedGroups = orderGroupsValidLeft(remainingGroups);
     const activeTable = gameState?.tableId || tableId;
     const activeGame = gameState?.gameId;
-    if (activeTable && remainingGroups.length > 0) {
-      persistCardGroups(activeTable, activeGame, remainingGroups, undefined, gameState?.dealNumber);
+    if (activeTable && orderedGroups.length > 0) {
+      persistCardGroups(activeTable, activeGame, orderedGroups, undefined, gameState?.dealNumber);
     }
 
-    set({ groups: remainingGroups, selectedCardIds: [] });
+    set({ groups: orderedGroups, selectedCardIds: [] });
   },
 
   ungroupCard: (cardId) => {
@@ -619,46 +639,26 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       });
     }
 
+    const orderedGroups = orderGroupsValidLeft(nextGroups);
     const activeTable = gameState?.tableId || tableId;
     const activeGame = gameState?.gameId;
-    if (activeTable && nextGroups.length > 0) {
-      persistCardGroups(activeTable, activeGame, nextGroups, undefined, gameState?.dealNumber);
+    if (activeTable && orderedGroups.length > 0) {
+      persistCardGroups(activeTable, activeGame, orderedGroups, undefined, gameState?.dealNumber);
     }
 
-    set({ groups: nextGroups });
+    set({ groups: orderedGroups });
   },
 
   autoSortHand: () => {
-    const { gameState, tableId } = get();
+    const { gameState, tableId, lastGameConfig } = get();
     if (gameState?.viewerStatus === 'DROPPED') return;
     const hand = gameState?.hand;
     if (!hand || !hand.length) return;
 
-    // Sort all cards by Suit and Rank
-    const sorted = [...hand].sort((a, b) => {
-      const sComp = (SUIT_ORDER[a.suit] ?? 99) - (SUIT_ORDER[b.suit] ?? 99);
-      if (sComp !== 0) return sComp;
-      return (RANK_ORDER[a.rank] ?? 99) - (RANK_ORDER[b.rank] ?? 99);
-    });
-
-    // Bucket cards by suit into initial groups
-    const suitBuckets: Record<string, CardInstance[]> = {};
-    for (const card of sorted) {
-      const key = card.printedJoker ? 'JOKER' : card.suit;
-      if (!suitBuckets[key]) suitBuckets[key] = [];
-      suitBuckets[key].push(card);
-    }
-
-    const newGroups: VisualCardGroup[] = Object.entries(suitBuckets).map(
-      ([key, cards]) => ({
-        id: 'grp_sort_' + key,
-        cards,
-        groupType: evaluateCardGroup(cards, gameState.cutJoker),
-        deadwoodPoints: cards.reduce(
-          (acc, c) => acc + getCardScore(c, gameState.cutJoker),
-          0
-        ),
-      })
+    const newGroups = buildSmartSortedGroups(
+      hand,
+      gameState.cutJoker,
+      gameState.rulesetId ?? lastGameConfig?.rulesetId,
     );
 
     const activeTable = gameState?.tableId || tableId;
