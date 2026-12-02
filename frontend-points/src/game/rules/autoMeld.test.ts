@@ -296,9 +296,11 @@ describe('autoMeld solver and draw auto-sequence', () => {
       autoSequenceEnabled: true,
     });
 
+    // On initial deal arrival with Auto Sort ticked by default, cards arrive already auto-sorted & sequenced!
     useGameStore.getState().updateGameState(baseView);
-    useGameStore.getState().autoSortHand();
-    expect(useGameStore.getState().groups.some((g) => g.groupType === 'PURE_SEQUENCE')).toBe(true);
+    const dealGroups = useGameStore.getState().groups;
+    expect(dealGroups.length).toBeGreaterThan(1);
+    expect(dealGroups[0].groupType).toBe('PURE_SEQUENCE');
 
     // Draw 3♠ -> forms A♠ 2♠ 3♠ Pure Sequence automatically!
     const drawnThreeS = mk('SPADES', 'THREE', { id: 'drawn_3s' });
@@ -320,7 +322,7 @@ describe('autoMeld solver and draw auto-sequence', () => {
     expect(typesAfterDraw.slice(0, 2)).toEqual(['PURE_SEQUENCE', 'PURE_SEQUENCE']);
     expect(typesAfterDraw.slice(2).every((t) => t === 'INVALID')).toBe(true);
 
-    // Disable auto-sequence -> newly drawn 10♣ goes into its own separate slot instead of merging
+    // Untick Auto Sort -> newly drawn 10♣ goes into its own separate slot without auto-merging
     const groupsBeforeManual = useGameStore.getState().groups;
     expect(useGameStore.getState().toggleAutoSequence()).toBe(false);
     const drawnTenC = mk('CLUBS', 'TEN', { id: 'drawn_10c' });
@@ -336,11 +338,29 @@ describe('autoMeld solver and draw auto-sequence', () => {
       'drawn_10c',
     ]);
 
-    // Manual grouping / drag into a Pure Sequence or Set also moves valid groups to the left side
+    // While Auto Sort is unticked, manual Group leaves groups in manual position (no auto-reorder)
     useGameStore.setState({ selectedCardIds: ['h7', 'h8', 'h9', 'drawn_10c'] });
     useGameStore.getState().groupSelectedCards();
-    const afterManualGroup = useGameStore.getState().groups.map((g) => g.groupType);
-    expect(afterManualGroup.slice(0, 3)).toEqual(['PURE_SEQUENCE', 'PURE_SEQUENCE', 'PURE_SEQUENCE']);
-    expect(afterManualGroup.slice(3).every((t) => t === 'INVALID')).toBe(true);
+    const afterManualGroup = useGameStore.getState().groups;
+    expect(afterManualGroup[afterManualGroup.length - 1].groupType).toBe('PURE_SEQUENCE');
+
+    // Re-tick Auto Sort -> immediately sorts & aligns valid groups to the left side!
+    expect(useGameStore.getState().toggleAutoSequence()).toBe(true);
+    const afterRetick = useGameStore.getState().groups.map((g) => g.groupType);
+    expect(afterRetick.slice(0, 3)).toEqual(['PURE_SEQUENCE', 'PURE_SEQUENCE', 'PURE_SEQUENCE']);
+    expect(afterRetick.slice(3).every((t) => t === 'INVALID')).toBe(true);
+
+    // Deal 2 with Auto Sort unticked -> cards arrive in 1 unsorted group for manual sorting
+    expect(useGameStore.getState().toggleAutoSequence()).toBe(false);
+    useGameStore.getState().updateGameState({
+      ...baseView,
+      gameId: 'GAME_AUTO_2',
+      dealNumber: 2,
+      sequence: 4,
+      turnPhase: 'DRAW',
+      hand: hand13,
+    });
+    expect(useGameStore.getState().groups).toHaveLength(1);
+    expect(useGameStore.getState().groups[0].cards).toHaveLength(13);
   });
 });

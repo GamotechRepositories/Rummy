@@ -885,11 +885,11 @@ export const GameBoard: React.FC = () => {
                     },
                   },
                   {
-                    label: 'Auto Sequence',
+                    label: 'Auto Sort',
                     enabled: autoSequenceEnabled,
                     onClick: () => {
-                      toggleAutoSequence();
-                      soundEngine.play('click');
+                      const next = toggleAutoSequence();
+                      soundEngine.play(next ? 'sort' : 'click');
                     },
                   },
                 ].map(({ label, enabled, onClick }) => (

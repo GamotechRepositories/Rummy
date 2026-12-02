@@ -96,7 +96,7 @@ const AUTO_SEQUENCE_KEY = 'rummy_auto_sequence';
 
 function readAutoSequencePref(): boolean {
   try {
-    return typeof localStorage !== 'undefined' && localStorage.getItem(AUTO_SEQUENCE_KEY) !== '0';
+    return typeof localStorage === 'undefined' || localStorage.getItem(AUTO_SEQUENCE_KEY) !== '0';
   } catch {
     return true;
   }
@@ -138,6 +138,11 @@ function organizeHandIntoGroups(
     }
   }
 
+  // Fresh deal with Auto Sort enabled -> automatically sort & form sequences immediately on arrival
+  if (newGroups.length === 0 && autoSequenceEnabled) {
+    return buildSmartSortedGroups(hand, wildJoker, rulesetId);
+  }
+
   // Any newly drawn or unclaimed cards auto-sequence if enabled (preserving already-valid melds)
   const unassigned: CardInstance[] = [];
   for (const c of hand) {
@@ -159,7 +164,7 @@ function organizeHandIntoGroups(
   }
 
   return newGroups.length > 0
-    ? orderGroupsValidLeft(newGroups)
+    ? (autoSequenceEnabled ? orderGroupsValidLeft(newGroups) : newGroups)
     : [
         {
           id: 'grp_default',
@@ -256,6 +261,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       // ignore storage quota errors
     }
     set({ autoSequenceEnabled: next });
+    if (next) {
+      get().autoSortHand();
+    }
     return next;
   },
   setPendingDiscardOverlay: (overlay) => set({ pendingDiscardOverlay: overlay }),
@@ -521,8 +529,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       });
     }
 
-    const orderedGroups = orderGroupsValidLeft(remainingGroups);
-    const { tableId } = get();
+    const { autoSequenceEnabled, tableId } = get();
+    const orderedGroups = autoSequenceEnabled ? orderGroupsValidLeft(remainingGroups) : remainingGroups;
     const activeTable = gameState?.tableId || tableId;
     const activeGame = gameState?.gameId;
     if (activeTable && orderedGroups.length > 0) {
@@ -533,7 +541,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   moveCardsToGroup: (cardIds, targetGroupId) => {
-    const { groups, gameState, tableId } = get();
+    const { groups, gameState, tableId, autoSequenceEnabled } = get();
     if (gameState?.viewerStatus === 'DROPPED') return;
     if (!cardIds.length) return;
 
@@ -596,7 +604,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }
     }
 
-    const orderedGroups = orderGroupsValidLeft(remainingGroups);
+    const orderedGroups = autoSequenceEnabled ? orderGroupsValidLeft(remainingGroups) : remainingGroups;
     const activeTable = gameState?.tableId || tableId;
     const activeGame = gameState?.gameId;
     if (activeTable && orderedGroups.length > 0) {
@@ -607,7 +615,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   ungroupCard: (cardId) => {
-    const { groups, gameState, tableId } = get();
+    const { groups, gameState, tableId, autoSequenceEnabled } = get();
     let targetCard: CardInstance | null = null;
     const nextGroups: VisualCardGroup[] = [];
 
@@ -641,7 +649,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       });
     }
 
-    const orderedGroups = orderGroupsValidLeft(nextGroups);
+    const orderedGroups = autoSequenceEnabled ? orderGroupsValidLeft(nextGroups) : nextGroups;
     const activeTable = gameState?.tableId || tableId;
     const activeGame = gameState?.gameId;
     if (activeTable && orderedGroups.length > 0) {

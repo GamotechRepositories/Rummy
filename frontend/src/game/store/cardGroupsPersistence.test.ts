@@ -134,6 +134,7 @@ describe('Card Groups Persistence Across Page Refresh', () => {
   });
 
   it('keeps manual groups intact when page refreshes', () => {
+    useGameStore.setState({ autoSequenceEnabled: false });
     useGameStore.getState().updateGameState(mockGameView);
 
     // Select first 3 cards and group them

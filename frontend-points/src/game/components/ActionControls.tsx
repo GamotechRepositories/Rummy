@@ -8,7 +8,7 @@ import {
   Flag,
   ArrowDownToLine,
   Layers,
-  ArrowUpDown,
+  Check,
   XCircle,
   Sparkles,
   LogOut,
@@ -32,7 +32,8 @@ export const ActionControls: React.FC = () => {
     avatarId,
     groups,
     groupSelectedCards,
-    autoSortHand,
+    autoSequenceEnabled,
+    toggleAutoSequence,
     dealInProgress,
     lastGameConfig,
     currency,
@@ -237,14 +238,23 @@ export const ActionControls: React.FC = () => {
           <button
             id="btn-sort-cards"
             type="button"
-            className="bcb-tool"
+            role="checkbox"
+            aria-checked={autoSequenceEnabled}
+            className={`bcb-tool bcb-tool--autosort${autoSequenceEnabled ? ' is-checked' : ''}`}
             onClick={() => {
-              soundEngine.play('sort');
-              autoSortHand();
+              const next = toggleAutoSequence();
+              soundEngine.play(next ? 'sort' : 'click');
             }}
+            title={
+              autoSequenceEnabled
+                ? 'Auto Sort is ON — untick to sort manually'
+                : 'Auto Sort is OFF — tick to auto-sort cards'
+            }
           >
-            <ArrowUpDown size={18} />
-            Sort
+            <span className="bcb-checkbox" aria-hidden="true">
+              {autoSequenceEnabled && <Check size={12} strokeWidth={3} />}
+            </span>
+            Auto Sort
           </button>
           {selectedCardIds.length > 0 && (
             <button
