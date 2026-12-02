@@ -28,6 +28,7 @@ public class PrivateRoomDocument {
     private String rulesetId;      // POINTS_13, POOL_101, POOL_201, DEALS_2, DEALS_3, RUMMY_21
     private int maxPlayers;        // 2..6 (always 2 for DEALS_2)
     private int stakeTier;         // 0 = free/practice; >0 = entry fee / buy-in in INR
+    @Indexed
     private String status;         // WAITING | RUNNING | COMPLETED | CANCELLED | EXPIRED
     private String cancelledReason;
     private int matchNumber = 1;

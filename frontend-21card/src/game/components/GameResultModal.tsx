@@ -470,10 +470,17 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
     };
 
     pollTournament();
-    const id = setInterval(pollTournament, 1000);
+    const onVisible = () => {
+      if (!document.hidden) void pollTournament();
+    };
+    const id = setInterval(() => {
+      if (!document.hidden) void pollTournament();
+    }, 1000);
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       cancelled = true;
       clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [isOpen, isScheduledTournament, isIntermediateDeal, tableId, playerId, switchTableSession, setWalletBalance]);
 

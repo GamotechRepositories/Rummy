@@ -220,45 +220,49 @@ public class GamePersistenceService {
 
                 // Insert individual GameResultDocument records and update user profiles
                 Object lock = settlementLocks.computeIfAbsent(state.getGameId(), k -> new Object());
-                synchronized (lock) {
-                    GameSettlementResult settled = pendingSettlements.get(state.getGameId());
-                    for (PlayerState p : state.getPlayers()) {
-                        boolean won = p.getPlayerId().equals(winnerId);
-                        GameResultDocument resultDoc = new GameResultDocument(
-                                state.getGameId(),
-                                tableId,
-                                p.getPlayerId(),
-                                p.getDisplayName(),
-                                p.getScore(),
-                                won,
-                                p.getStatus().name(),
-                                finishedAt
-                        );
-                        resultDoc.setRulesetId(state.getRulesetId());
-                        if (settled != null && settled.playerDetails() != null) {
-                            GameSettlementResult.PlayerSettlementDetail detail = settled.playerDetails().get(p.getPlayerId());
-                            if (detail != null && detail.netWalletDelta() != null) {
-                                resultDoc.setNetAmountRs(detail.netWalletDelta().setScale(2, RoundingMode.HALF_UP).doubleValue());
+                try {
+                    synchronized (lock) {
+                        GameSettlementResult settled = pendingSettlements.get(state.getGameId());
+                        for (PlayerState p : state.getPlayers()) {
+                            boolean won = p.getPlayerId().equals(winnerId);
+                            GameResultDocument resultDoc = new GameResultDocument(
+                                    state.getGameId(),
+                                    tableId,
+                                    p.getPlayerId(),
+                                    p.getDisplayName(),
+                                    p.getScore(),
+                                    won,
+                                    p.getStatus().name(),
+                                    finishedAt
+                            );
+                            resultDoc.setRulesetId(state.getRulesetId());
+                            if (settled != null && settled.playerDetails() != null) {
+                                GameSettlementResult.PlayerSettlementDetail detail = settled.playerDetails().get(p.getPlayerId());
+                                if (detail != null && detail.netWalletDelta() != null) {
+                                    resultDoc.setNetAmountRs(detail.netWalletDelta().setScale(2, RoundingMode.HALF_UP).doubleValue());
+                                }
                             }
-                        }
-                        gameResultRepository.save(resultDoc);
+                            gameResultRepository.save(resultDoc);
 
-                        // Update user career stats if human player
-                        if (!p.isBot()) {
-                            UserProfileDocument profile = getOrCreateUserProfile(p.getPlayerId(), p.getDisplayName());
-                            profile.setGamesPlayed(profile.getGamesPlayed() + 1);
-                            if (won) {
-                                profile.setGamesWon(profile.getGamesWon() + 1);
-                                profile.setVirtualPoints(profile.getVirtualPoints() + 500); // 500 points prize
-                            } else {
-                                // Penalty points deduction
-                                profile.setVirtualPoints(Math.max(0, profile.getVirtualPoints() - p.getScore()));
+                            // Update user career stats if human player
+                            if (!p.isBot()) {
+                                UserProfileDocument profile = getOrCreateUserProfile(p.getPlayerId(), p.getDisplayName());
+                                profile.setGamesPlayed(profile.getGamesPlayed() + 1);
+                                if (won) {
+                                    profile.setGamesWon(profile.getGamesWon() + 1);
+                                    profile.setVirtualPoints(profile.getVirtualPoints() + 500); // 500 points prize
+                                } else {
+                                    // Penalty points deduction
+                                    profile.setVirtualPoints(Math.max(0, profile.getVirtualPoints() - p.getScore()));
+                                }
+                                profile.setTotalScore(profile.getTotalScore() + p.getScore());
+                                profile.setUpdatedAt(Instant.now());
+                                userProfileRepository.save(profile);
                             }
-                            profile.setTotalScore(profile.getTotalScore() + p.getScore());
-                            profile.setUpdatedAt(Instant.now());
-                            userProfileRepository.save(profile);
                         }
                     }
+                } finally {
+                    settlementLocks.remove(state.getGameId(), lock);
                 }
 
                 log.info("[Persistence] Completed game persistence for gameId={}, winner={}", state.getGameId(), winnerId);

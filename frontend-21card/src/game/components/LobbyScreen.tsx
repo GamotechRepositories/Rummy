@@ -196,10 +196,17 @@ export const LobbyScreen: React.FC = () => {
       }
     };
     void pollUnread();
-    const id = window.setInterval(() => void pollUnread(), 12000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void pollUnread();
+    };
+    const id = window.setInterval(() => {
+      if (!document.hidden) void pollUnread();
+    }, 20000);
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       active = false;
       window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [playerId]);
 
@@ -327,9 +334,10 @@ export const LobbyScreen: React.FC = () => {
 
   useEffect(() => {
     fetchBalance();
-    const t1 = window.setTimeout(fetchBalance, 1500);
-    const t2 = window.setTimeout(fetchBalance, 4000);
-    const interval = setInterval(fetchBalance, 10000);
+    const t1 = window.setTimeout(fetchBalance, 2000);
+    const interval = setInterval(() => {
+      if (!document.hidden) void fetchBalance();
+    }, 30000);
     const onFocusOrVisible = () => {
       if (document.visibilityState === 'visible') {
         void fetchBalance();
@@ -339,7 +347,6 @@ export const LobbyScreen: React.FC = () => {
     document.addEventListener('visibilitychange', onFocusOrVisible);
     return () => {
       window.clearTimeout(t1);
-      window.clearTimeout(t2);
       clearInterval(interval);
       window.removeEventListener('focus', onFocusOrVisible);
       document.removeEventListener('visibilitychange', onFocusOrVisible);

@@ -234,7 +234,7 @@ export const TournamentLobby: React.FC<{
       }
     };
     const id = setInterval(() => {
-      void fetchTournaments(true);
+      if (!document.hidden) void fetchTournaments(true);
     }, intervalMs);
     window.addEventListener('focus', onVisible);
     document.addEventListener('visibilitychange', onVisible);

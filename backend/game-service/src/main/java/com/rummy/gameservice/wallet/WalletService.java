@@ -15,6 +15,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.dao.TransientDataAccessException;
@@ -51,6 +52,8 @@ public class WalletService {
     private static final int MAX_WRITE_ATTEMPTS = 8;
     private static final int TRANSACTION_HISTORY_LIMIT = 100;
     private static final int SETTLEMENT_CACHE_SIZE = 10_000;
+    private static final int BALANCE_CACHE_MAX_SIZE = 10_000;
+    private static final long DEFAULT_BALANCE_CACHE_TTL_MS = 4_000L;
 
     public static final String PLATFORM_TREASURY = "PLATFORM_TREASURY";
     public static final BigDecimal DEFAULT_RAKE_RATE = new BigDecimal("0.15"); // 15% Platform Commission
@@ -86,6 +89,21 @@ public class WalletService {
                     return size() > SETTLEMENT_CACHE_SIZE;
                 }
             });
+
+    private record CachedBalanceSnapshot(BalanceSnapshot snapshot, long expiresAtMs) {}
+    private final Map<String, CachedBalanceSnapshot> balanceSnapshotCache = new ConcurrentHashMap<>();
+    private volatile long balanceCacheTtlMs = DEFAULT_BALANCE_CACHE_TTL_MS;
+
+    @Value("${rummy.wallet.balance-cache-ttl-ms:4000}")
+    public void setBalanceCacheTtlMs(long balanceCacheTtlMs) {
+        this.balanceCacheTtlMs = Math.max(0L, balanceCacheTtlMs);
+    }
+
+    public void invalidateBalanceCache(String playerId) {
+        if (playerId != null) {
+            balanceSnapshotCache.remove(playerId);
+        }
+    }
 
     @Autowired
     public WalletService(@Autowired(required = false) WalletAccountRepository accountRepository,
@@ -151,11 +169,25 @@ public class WalletService {
 
     /**
      * Fetches the player's spendable balance together with Operations session state (invalid token / close_url).
+     * Uses a short bounded TTL cache (invalidated immediately on every wallet mutation) so rapid UI polls
+     * do not flood the external Operations HTTP API or MongoDB.
      */
     public BalanceSnapshot fetchBalanceSnapshot(String playerId) {
+        long ttl = balanceCacheTtlMs;
+        if (ttl > 0 && playerId != null) {
+            CachedBalanceSnapshot cached = balanceSnapshotCache.get(playerId);
+            if (cached != null) {
+                if (System.currentTimeMillis() < cached.expiresAtMs()) {
+                    return cached.snapshot();
+                }
+                balanceSnapshotCache.remove(playerId, cached);
+            }
+        }
+
         String currency = WalletAccountDocument.CURRENCY;
         String lang = "en";
         String closeUrl = null;
+        boolean cacheable = true;
         if (operatorLaunches != null) {
             Optional<ProviderSessionDocument> sessionOpt = operatorLaunches.getProviderSession(playerId);
             if (sessionOpt.isPresent()) {
@@ -172,7 +204,9 @@ public class WalletService {
                         OperationsWalletClient.Reply reply = operationsClient.getBalance(s.getSessionToken(), s.getPartnerCode());
                         if (reply.ok() && reply.balance() != null) {
                             recordOperatorBalance(playerId, reply.balance());
-                            return new BalanceSnapshot(reply.balance(), currency, lang, closeUrl, false, null);
+                            BalanceSnapshot okSnap = new BalanceSnapshot(reply.balance(), currency, lang, closeUrl, false, null);
+                            cacheBalanceSnapshot(playerId, okSnap, ttl);
+                            return okSnap;
                         }
                         if (reply.sessionInvalid()) {
                             log.warn("[Wallet] Operations session invalid for {}: {} ({})",
@@ -180,6 +214,7 @@ public class WalletService {
                             BigDecimal fallback = getOrCreateWallet(playerId).getBalance();
                             return new BalanceSnapshot(fallback, currency, lang, closeUrl, true, reply.errorCode());
                         }
+                        cacheable = false;
                         log.warn("[Wallet] Operations balance returned status=false for {}: {}",
                                 playerId, reply.rawMessage());
                     } catch (OperatorWalletException e) {
@@ -188,11 +223,30 @@ public class WalletService {
                             BigDecimal fallback = getOrCreateWallet(playerId).getBalance();
                             return new BalanceSnapshot(fallback, currency, lang, closeUrl, true, e.getErrorCode());
                         }
+                        cacheable = false;
                     }
                 }
             }
         }
-        return new BalanceSnapshot(balanceOfDirectOrLedger(playerId), currency, lang, closeUrl, false, null);
+        BalanceSnapshot snapshot = new BalanceSnapshot(balanceOfDirectOrLedger(playerId), currency, lang, closeUrl, false, null);
+        if (cacheable) {
+            cacheBalanceSnapshot(playerId, snapshot, ttl);
+        }
+        return snapshot;
+    }
+
+    private void cacheBalanceSnapshot(String playerId, BalanceSnapshot snapshot, long ttl) {
+        if (ttl <= 0 || playerId == null || snapshot == null || snapshot.sessionInvalid()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (balanceSnapshotCache.size() >= BALANCE_CACHE_MAX_SIZE) {
+            balanceSnapshotCache.entrySet().removeIf(e -> now >= e.getValue().expiresAtMs());
+            if (balanceSnapshotCache.size() >= BALANCE_CACHE_MAX_SIZE) {
+                balanceSnapshotCache.clear();
+            }
+        }
+        balanceSnapshotCache.put(playerId, new CachedBalanceSnapshot(snapshot, now + ttl));
     }
 
     /**
@@ -283,46 +337,51 @@ public class WalletService {
                                                   String idempotencyKey, String gameId,
                                                   String description, Map<String, Object> meta) {
         Objects.requireNonNull(playerId, "playerId");
-        String key = idempotencyKey != null ? idempotencyKey : type + "_" + UUID.randomUUID();
+        invalidateBalanceCache(playerId);
+        try {
+            String key = idempotencyKey != null ? idempotencyKey : type + "_" + UUID.randomUUID();
 
-        Optional<OperatorRegistry.PlayerRef> operatorPlayer = operatorPlayer(playerId);
-        if (operatorPlayer.isPresent()) {
-            return applyOperatorChange(operatorPlayer.get(), delta, type, key, gameId, description, meta);
-        }
-
-        if (!isPersistent()) {
-            return applyChangeInMemory(playerId, delta, type, key, gameId, description, meta);
-        }
-
-        Optional<WalletTransactionDocument> existing = transactionRepository.findByIdempotencyKey(key);
-        if (existing.isPresent()) {
-            log.info("[Wallet] Transaction with idempotencyKey={} already processed, returning existing record", key);
-            return existing.get();
-        }
-
-        getOrCreateWallet(playerId);
-
-        for (int attempt = 1; attempt <= MAX_WRITE_ATTEMPTS; attempt++) {
-            try {
-                WalletTransactionDocument tx = runAtomically(() ->
-                        writeChange(playerId, delta, type, key, gameId, description, meta));
-                log.info("[Wallet] {} {} for player={} (balance: {} -> {}) [idempotencyKey={}]",
-                        delta.signum() >= 0 ? "Credited" : "Debited", delta.abs(), playerId,
-                        tx.getBalanceBefore(), tx.getBalanceAfter(), key);
-                return tx;
-            } catch (TransientDataAccessException e) {
-                // Includes OptimisticLockingFailureException (version conflict).
-                backoff(attempt);
-            } catch (UncategorizedMongoDbException e) {
-                if (!isTransientTransactionError(e)) {
-                    throw e;
-                }
-                backoff(attempt);
-            } catch (DuplicateKeyException e) {
-                return transactionRepository.findByIdempotencyKey(key).orElseThrow(() -> e);
+            Optional<OperatorRegistry.PlayerRef> operatorPlayer = operatorPlayer(playerId);
+            if (operatorPlayer.isPresent()) {
+                return applyOperatorChange(operatorPlayer.get(), delta, type, key, gameId, description, meta);
             }
+
+            if (!isPersistent()) {
+                return applyChangeInMemory(playerId, delta, type, key, gameId, description, meta);
+            }
+
+            Optional<WalletTransactionDocument> existing = transactionRepository.findByIdempotencyKey(key);
+            if (existing.isPresent()) {
+                log.info("[Wallet] Transaction with idempotencyKey={} already processed, returning existing record", key);
+                return existing.get();
+            }
+
+            getOrCreateWallet(playerId);
+
+            for (int attempt = 1; attempt <= MAX_WRITE_ATTEMPTS; attempt++) {
+                try {
+                    WalletTransactionDocument tx = runAtomically(() ->
+                            writeChange(playerId, delta, type, key, gameId, description, meta));
+                    log.info("[Wallet] {} {} for player={} (balance: {} -> {}) [idempotencyKey={}]",
+                            delta.signum() >= 0 ? "Credited" : "Debited", delta.abs(), playerId,
+                            tx.getBalanceBefore(), tx.getBalanceAfter(), key);
+                    return tx;
+                } catch (TransientDataAccessException e) {
+                    // Includes OptimisticLockingFailureException (version conflict).
+                    backoff(attempt);
+                } catch (UncategorizedMongoDbException e) {
+                    if (!isTransientTransactionError(e)) {
+                        throw e;
+                    }
+                    backoff(attempt);
+                } catch (DuplicateKeyException e) {
+                    return transactionRepository.findByIdempotencyKey(key).orElseThrow(() -> e);
+                }
+            }
+            throw new IllegalStateException("Wallet for player " + playerId + " is busy, please retry");
+        } finally {
+            invalidateBalanceCache(playerId);
         }
-        throw new IllegalStateException("Wallet for player " + playerId + " is busy, please retry");
     }
 
     private WalletTransactionDocument writeChange(String playerId, BigDecimal delta, String type, String key,
@@ -739,6 +798,7 @@ public class WalletService {
 
     /** Updates the last known operator balance of a player (best effort). */
     public void recordOperatorBalance(String playerId, BigDecimal balance) {
+        invalidateBalanceCache(playerId);
         if (!isPersistent()) {
             memoryAccounts.computeIfAbsent(playerId, WalletAccountDocument::new).setBalance(balance);
             return;

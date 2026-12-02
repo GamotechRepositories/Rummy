@@ -187,7 +187,9 @@ export const PrivateRoomLobby: React.FC<{
     const onVisible = () => {
       if (document.visibilityState === 'visible') void poll();
     };
-    const id = setInterval(poll, 1000);
+    const id = setInterval(() => {
+      if (!document.hidden) void poll();
+    }, 1000);
     window.addEventListener('focus', onVisible);
     document.addEventListener('visibilitychange', onVisible);
     return () => {

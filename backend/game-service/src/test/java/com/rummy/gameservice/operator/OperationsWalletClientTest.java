@@ -256,4 +256,46 @@ class OperationsWalletClientTest {
         assertThat(badPartner.error()).isEqualTo("INVALID_LAUNCH");
         assertThat(badPartner.closeUrl()).isEqualTo("https://lobby.example/back");
     }
+
+    @Test
+    @DisplayName("WalletService caches fetchBalanceSnapshot briefly within TTL and invalidates immediately on debit/credit")
+    void walletBalanceSnapshotCacheAndInvalidation() {
+        OperatorRegistry registry = OperatorRegistry.inMemory();
+        JwtService jwt = new JwtService("SecretSigningKeyForTestingPurposesMustBeAtLeast32BytesLong!", 1);
+        OperatorLaunchService launches = new OperatorLaunchService(registry, jwt, null, "http://localhost:5173", 120, 12);
+        StubOperationsClient ops = new StubOperationsClient();
+        launches.setOperationsClient(ops);
+
+        OperatorWalletOutbox outbox = new OperatorWalletOutbox(null);
+        outbox.setOperationsClient(ops);
+        outbox.setOperatorLaunches(launches);
+
+        WalletService wallet = new WalletService();
+        wallet.setOperatorWallet(registry, null, outbox);
+        wallet.setOperationsClient(ops);
+        wallet.setOperatorLaunches(launches);
+
+        ops.enqueue(200, "{\"status\":true,\"message\":500.0}");
+        var redeemed = launches.redeemOperations(new OperatorLaunchService.OperationsLaunchRequest(
+                "tok_cache_1", "ALPHA-TEST", "1001", "RUMMY", "Amit", "EXT_AMIT", "INR", "en", null, null
+        ));
+        assertThat(redeemed.ok()).isTrue();
+        String playerId = redeemed.session().playerId();
+
+        // First fetch hits Operations HTTP client once
+        ops.enqueue(200, "{\"status\":true,\"message\":500.0}");
+        int callsBefore = ops.calls.size();
+        var snap1 = wallet.fetchBalanceSnapshot(playerId);
+        var snap2 = wallet.fetchBalanceSnapshot(playerId);
+        assertThat(snap1.balance()).isEqualByComparingTo("500.0");
+        assertThat(snap2.balance()).isEqualByComparingTo("500.0");
+        assertThat(ops.calls.size() - callsBefore).isEqualTo(1);
+
+        // Debit invalidates cache immediately so next fetch returns updated balance
+        ops.enqueue(200, "{\"status\":true,\"message\":420.0}");
+        wallet.debit(playerId, new BigDecimal("80.00"), "GAME_ENTRY_STAKE", "STAKE_CACHE_1", null, "Stake", null);
+        ops.enqueue(200, "{\"status\":true,\"message\":420.0}");
+        var snapAfterDebit = wallet.fetchBalanceSnapshot(playerId);
+        assertThat(snapAfterDebit.balance()).isEqualByComparingTo("420.0");
+    }
 }

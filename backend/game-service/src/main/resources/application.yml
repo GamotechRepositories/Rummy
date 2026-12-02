@@ -90,7 +90,7 @@ rummy:
     # Running matches are snapshotted to MongoDB so a surviving node can resume them after a crash.
     enabled: ${RUMMY_RECOVERY_ENABLED:true}
     # How often changed matches are written (one coalesced write per changed table per interval).
-    snapshot-interval-ms: ${RUMMY_SNAPSHOT_INTERVAL_MS:1000}
+    snapshot-interval-ms: ${RUMMY_SNAPSHOT_INTERVAL_MS:3000}
     # A crashed match can be resumed for this long; after that its stakes are refunded instead.
     restore-window-seconds: ${RUMMY_RESTORE_WINDOW_SECONDS:300}
     # A restored pool/deals match waits at least this long before dealing, so players can reconnect.
