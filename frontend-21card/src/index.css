@@ -3190,27 +3190,34 @@ h1, h2, h3, h4, .font-display {
 
 .card-wild-badge {
   position: absolute;
-  top: var(--card-pad);
-  right: var(--card-pad);
-  background: linear-gradient(135deg, #f59e0b, #d97706);
-  color: #fff;
-  font-size: max(5px, 0.55em);
-  font-weight: 800;
-  padding: 0.12em 0.35em;
-  border-radius: 3px;
+  bottom: var(--card-pad);
+  left: var(--card-pad);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.38em;
+  height: 1.38em;
+  padding: 0.16em;
+  background: #d97706;
+  border: 1px solid #fbbf24;
+  color: #fffbeb;
+  border-radius: 4px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
   z-index: 4;
-  letter-spacing: 0.03em;
-  line-height: 1.2;
-  max-width: 48%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  pointer-events: none;
+}
+
+.card-wild-badge-icon {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .rummy-card--small .card-wild-badge {
-  font-size: max(5px, 0.5em);
-  max-width: 55%;
+  width: 1.28em;
+  height: 1.28em;
+  padding: 0.14em;
+  border-radius: 3px;
 }
 
 .rummy-card-back {
@@ -3434,6 +3441,42 @@ h1, h2, h3, h4, .font-display {
   line-height: 1.2;
 }
 
+.hand-group-add-btn {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 35;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: clamp(19px, 2.7cqh, 23px);
+  padding: 0 clamp(8px, 1cqw, 12px);
+  border: 1px solid #22c55e;
+  border-radius: 999px;
+  background: #16a34a;
+  color: #ffffff;
+  font-size: var(--ui-font-sm, 11px);
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+
+.hand-group-add-btn:hover,
+.hand-group-add-btn:active {
+  background: #15803d;
+  border-color: #4ade80;
+  transform: translateX(-50%) scale(1.04);
+}
+
+.hand-group-add-btn svg {
+  flex-shrink: 0;
+}
+
 .hand-group-count {
   min-width: 1.1em;
   font-variant-numeric: tabular-nums;
@@ -3442,6 +3485,7 @@ h1, h2, h3, h4, .font-display {
 }
 
 .hand-group-cards {
+  position: relative;
   display: flex;
   align-items: flex-end;
   max-width: 100%;
@@ -7157,11 +7201,10 @@ h1, h2, h3, h4, .font-display {
 }
 
 .result-row-cards-tray .card-wild-badge {
-  font-size: max(5.5px, 0.52em);
-  font-weight: 800;
-  padding: 0.14em 0.38em;
+  width: 1.3em;
+  height: 1.3em;
+  padding: 0.14em;
   border-radius: 3px;
-  letter-spacing: 0.02em;
 }
 
 /* Bottom Action Bar directly below the Ledger Card */

@@ -41,6 +41,26 @@ const RANK_SHORT: Record<Rank, string> = {
   JOKER: 'JKR',
 };
 
+function JokerHatIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className="card-wild-badge-icon"
+    >
+      <path
+        d="M4 17.5C4.5 11.5 7.2 8.2 9.5 11.2L12 5.5L14.5 11.2C16.8 8.2 19.5 11.5 20 17.5H4Z"
+        fill="currentColor"
+      />
+      <rect x="4" y="18.2" width="16" height="2.4" rx="1.2" fill="currentColor" />
+      <circle cx="4" cy="10" r="1.6" fill="currentColor" />
+      <circle cx="12" cy="4" r="1.7" fill="currentColor" />
+      <circle cx="20" cy="10" r="1.6" fill="currentColor" />
+    </svg>
+  );
+}
+
 export const CardView: React.FC<CardViewProps> = React.memo(({
   card,
   wildJoker,
@@ -99,7 +119,13 @@ export const CardView: React.FC<CardViewProps> = React.memo(({
       aria-label={`${card.rank} of ${card.suit}`}
     >
       {joker && (
-        <div className="card-wild-badge">{isPrinted ? 'PRINTED' : 'WILD'}</div>
+        <div
+          className="card-wild-badge"
+          title={isPrinted ? 'Printed Joker' : 'Wild Joker'}
+          aria-label={isPrinted ? 'Printed Joker' : 'Wild Joker'}
+        >
+          <JokerHatIcon />
+        </div>
       )}
 
       <div className="card-corner card-corner--tl">{cornerMarks}</div>

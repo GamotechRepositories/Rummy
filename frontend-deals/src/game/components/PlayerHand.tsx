@@ -388,6 +388,11 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
           const visibleCards = arrivedCardIds
             ? group.cards.filter((c) => arrivedCardIds.has(c.instanceId))
             : group.cards;
+          const allInThisGroup =
+            selectedCardIds.length > 0 &&
+            selectedCardIds.every((id) => group.cards.some((c) => c.instanceId === id));
+          const canAddHere =
+            selectedCardIds.length > 0 && !isDealing && !dealInProgress && !allInThisGroup;
 
           // During dealing, only show the first group until secondary groups receive cards
           if (isDealing && groupIdx > 0 && visibleCards.length === 0) {
@@ -408,22 +413,17 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
                 className="hand-group-label"
                 style={{
                   color: label.color,
-                  cursor: selectedCardIds.length > 0 ? 'pointer' : 'default',
+                  cursor: canAddHere ? 'pointer' : 'default',
                 }}
                 onClick={(e) => {
-                  if (selectedCardIds.length > 0) {
+                  if (canAddHere) {
                     e.stopPropagation();
-                    const allInThisGroup = selectedCardIds.every((id) =>
-                      group.cards.some((c) => c.instanceId === id)
-                    );
-                    if (!allInThisGroup) {
-                      soundEngine.play('group');
-                      moveCardsToGroup(selectedCardIds, group.id);
-                    }
+                    soundEngine.play('group');
+                    moveCardsToGroup(selectedCardIds, group.id);
                   }
                 }}
                 title={
-                  selectedCardIds.length > 0
+                  canAddHere
                     ? `Move ${selectedCardIds.length} selected card${selectedCardIds.length > 1 ? 's' : ''} into this group`
                     : label.title
                 }
@@ -438,6 +438,23 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
                   minWidth: visibleCards.length === 0 ? 'var(--hand-card-w, 48px)' : undefined,
                 }}
               >
+                {canAddHere && (
+                  <button
+                    type="button"
+                    className="hand-group-add-btn"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      soundEngine.play('group');
+                      moveCardsToGroup(selectedCardIds, group.id);
+                    }}
+                    title={`Add ${selectedCardIds.length} selected card${selectedCardIds.length > 1 ? 's' : ''} to ${label.title} (${visibleCards.length})`}
+                    aria-label={`Add selected cards to ${label.title} group`}
+                  >
+                    <Plus size={12} strokeWidth={3} />
+                    <span>Add</span>
+                  </button>
+                )}
                 {visibleCards.length === 0 && isDealing && (
                   <div
                     className="hand-card-slot hand-card-slot--empty-slot"
