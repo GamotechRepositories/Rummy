@@ -175,7 +175,10 @@ export function detectTurnCardTransition(
   const prevDiscardLen = prev.discardHistory?.length ?? (prev.topDiscard ? 1 : 0);
   const nextDiscardLen = next.discardHistory?.length ?? (next.topDiscard ? 1 : 0);
 
-  if (prev.turnPhase === 'AWAITING_DRAW' && next.turnPhase === 'AWAITING_DISCARD') {
+  if (
+    (prev.turnPhase === 'AWAITING_DRAW' || prev.turnPhase === 'DRAW') &&
+    (next.turnPhase === 'AWAITING_DISCARD' || next.turnPhase === 'DISCARD')
+  ) {
     const actorId = next.activePlayerId ?? prev.activePlayerId;
     if (!actorId) return null;
     const isSelf = actorId === next.viewerPlayerId;
@@ -186,13 +189,32 @@ export function detectTurnCardTransition(
       (nextDiscardLen < prevDiscardLen ||
         next.topDiscard?.instanceId !== prev.topDiscard?.instanceId);
 
+    const prevHandIds = new Set((prev.hand ?? []).map((c) => c.instanceId));
+    const selfDrawnCard = isSelf
+      ? ((next.drawnCardInstanceId &&
+          next.hand?.find(
+            (c) => c.instanceId === next.drawnCardInstanceId && !prevHandIds.has(c.instanceId),
+          )) ||
+          next.hand?.find((c) => !prevHandIds.has(c.instanceId)) ||
+          null)
+      : null;
+
+    const toSelectors = isSelf
+      ? [
+          ...(selfDrawnCard ? [`#card-${selfDrawnCard.instanceId}`] : []),
+          '.player-hand-tray .hand-group:last-of-type .hand-card-slot:last-child',
+          '#btn-hand-new-group',
+          '#seat-self',
+        ]
+      : seatSelectorsFor(actorId, isSelf);
+
     return drewFromOpen
       ? {
           kind: 'DRAW_OPEN',
           playerId: actorId,
           isSelf,
           fromSelectors: ['#pile-discard'],
-          toSelectors: seatSelectorsFor(actorId, isSelf),
+          toSelectors,
           faceUpCard: prev.topDiscard,
           prevTopDiscard: prev.topDiscard,
         }
@@ -201,7 +223,7 @@ export function detectTurnCardTransition(
           playerId: actorId,
           isSelf,
           fromSelectors: ['#deck-closed'],
-          toSelectors: seatSelectorsFor(actorId, isSelf),
+          toSelectors,
           faceUpCard: null,
           prevTopDiscard: prev.topDiscard,
         };

@@ -3,10 +3,8 @@ import { useGameStore } from '../store/useGameStore';
 import { socketClient } from '../websocket/GameSocketClient';
 import confetti from 'canvas-confetti';
 import {
-  ArrowLeft,
   RotateCcw,
   LogOut,
-  CheckCircle2,
   AlertCircle,
   Layers,
   Sparkles,
@@ -71,6 +69,68 @@ function shortTableRef(tableId?: string | null): string {
   if (!tableId) return 'T1';
   const clean = tableId.replace(/[^a-zA-Z0-9]/g, '');
   return clean.length > 8 ? clean.slice(-8).toUpperCase() : clean.toUpperCase();
+}
+
+function WinnerWreathBadge({ label, badgeRank }: { label: string; badgeRank: string }) {
+  return (
+    <div className="jw-winner-emblem" aria-label={label}>
+      <svg
+        viewBox="0 0 88 54"
+        fill="none"
+        aria-hidden="true"
+        className="jw-winner-wreath-svg"
+      >
+        <path
+          d="M36 9.5L39.5 4L44 8.5L48.5 4L52 9.5V13.5H36V9.5Z"
+          fill="#fbbf24"
+          stroke="#78350f"
+          strokeWidth="1"
+        />
+        <path
+          d="M27 44C17 40 12 31 13 21C14 14 19 9 25 7C21 12 20 18 22 25C24 31 28 36 34 39"
+          stroke="#f6dc8a"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+        />
+        <path
+          d="M61 44C71 40 76 31 75 21C74 14 69 9 63 7C67 12 68 18 66 25C64 31 60 36 54 39"
+          stroke="#f6dc8a"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+        />
+        <circle cx="15" cy="24" r="2.2" fill="#f6dc8a" />
+        <circle cx="17" cy="15" r="2.2" fill="#f6dc8a" />
+        <circle cx="19" cy="34" r="2.2" fill="#f6dc8a" />
+        <circle cx="73" cy="24" r="2.2" fill="#f6dc8a" />
+        <circle cx="71" cy="15" r="2.2" fill="#f6dc8a" />
+        <circle cx="69" cy="34" r="2.2" fill="#f6dc8a" />
+      </svg>
+      <div className="jw-winner-text">
+        <span className="jw-winner-rank">{badgeRank}</span>
+        <span className="jw-winner-label">{label}</span>
+      </div>
+    </div>
+  );
+}
+
+function CutJokerJesterIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className="jw-joker-cap-svg"
+    >
+      <path
+        d="M4 17.5C4.5 11.5 7.2 8.2 9.5 11.2L12 5.5L14.5 11.2C16.8 8.2 19.5 11.5 20 17.5H4Z"
+        fill="#fbbf24"
+      />
+      <rect x="4" y="18.2" width="16" height="2.4" rx="1.2" fill="#d97706" />
+      <circle cx="4" cy="10" r="1.7" fill="#ef4444" />
+      <circle cx="12" cy="4" r="1.8" fill="#fef08a" />
+      <circle cx="20" cy="10" r="1.7" fill="#ef4444" />
+    </svg>
+  );
 }
 
 /**
@@ -339,6 +399,7 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
   const isPrivateRoom = Boolean(tableId && tableId.startsWith('TBL_PRV_'));
   const privateRoomCode = isPrivateRoom && tableId ? tableId.slice('TBL_PRV_'.length).split('_')[0] : '';
   const [returningToRoom, setReturningToRoom] = useState(false);
+  const [activeTab, setActiveTab] = useState<'cards' | 'scorecard' | 'rankings'>('cards');
 
   const isCompleted = gameState?.gameStatus === 'COMPLETED';
   const winnerId = gameState?.winnerId;
@@ -718,21 +779,23 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
   const isFreePrivateRoom = isPrivateRoom && stakeTier === 0 && displayGrossPot === 0;
 
   const dealNum = gameState.dealNumber ?? 1;
-  const ribbonTitle = isScheduledTournament
-    ? 'TOURNAMENT RESULT'
+  const windowTitle = isScheduledTournament
+    ? 'SCORE WINDOW · TOURNAMENT'
     : isPrivateRoom
-      ? 'PRIVATE ROOM RESULT'
+      ? 'SCORE WINDOW · PRIVATE ROOM'
       : isIntermediateDeal
-        ? (isTieBreaker ? `PLAYOFF DEAL ${dealNum} RESULT` : `DEAL ${dealNum} RESULT`)
+        ? (isTieBreaker ? `SCORE WINDOW · PLAYOFF DEAL ${dealNum}` : `SCORE WINDOW · DEAL ${dealNum}`)
         : isTournamentWinner
-          ? (isDeals ? (isTieBreaker ? 'PLAYOFF CHAMPION' : 'DEALS CHAMPION') : 'POOL CHAMPION')
-          : 'GAME RESULT';
+          ? (isDeals ? (isTieBreaker ? 'SCORE WINDOW · PLAYOFF FINAL' : 'SCORE WINDOW · DEALS FINAL') : 'SCORE WINDOW · POOL FINAL')
+          : 'SCORE WINDOW';
 
-  const ribbonSubtitle = isScheduledTournament
-    ? `${(trnResult?.title || variantDisplayName).toUpperCase()} · ${trnResult?.status === 'COMPLETED' ? 'FINAL STANDINGS' : `ROUND ${trnResult?.roundNumber ?? 1}`}`
+  const modeBadgeLabel = isScheduledTournament
+    ? `${(trnResult?.title || variantDisplayName).toUpperCase()} · ${trnResult?.status === 'COMPLETED' ? 'FINAL' : `R${trnResult?.roundNumber ?? 1}`}`
     : isPrivateRoom
-      ? `ROOM #${privateRoomCode || 'PRIVATE'} · ${variantDisplayName.toUpperCase()} · ${allPlayers.length} PLAYERS`
-      : `${variantDisplayName.toUpperCase()} · ${allPlayers.length} PLAYERS`;
+      ? `ROOM #${privateRoomCode || 'PRV'} · ${variantDisplayName.toUpperCase()}`
+      : isDeals && isIntermediateDeal
+        ? `DEAL ${dealNum}/${totalDeals} · ${variantDisplayName.toUpperCase()}`
+        : variantDisplayName.toUpperCase();
 
   const isRoundTableWin = Boolean(gameState.tournamentWinnerId === playerId || trnResult?.isTableWinner);
   const isRoundAdvancing = Boolean(isRoundTableWin || trnResult?.qualified);
@@ -753,531 +816,321 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
     (!isTournamentWinner && isWinner)
   );
 
-  const trnFinalHeroTitle = isDeals
-    ? (gameState.tournamentWinnerId === playerId
-      ? (isTieBreaker ? 'Playoff Champion!' : 'Tournament Champion!')
-      : `${winnerName} Won the ${isTieBreaker ? 'Playoff' : 'Deals Match'}`)
-    : isPool
-      ? (gameState.tournamentWinnerId === playerId ? 'Tournament Champion!' : `${winnerName} Won the Pool Tournament`)
-      : isScheduledTournament
-        ? (gameState.tournamentWinnerId === playerId ? 'Table Winner!' : `${winnerName} Won the Table`)
-        : (isWinner ? 'You Won the Hand!' : `${winnerName} Won the Hand`);
-
-  const trnFinalHeroSub = gameState.tournamentWinnerId === playerId
-    ? (isDeals
-      ? (isTieBreaker
-        ? `Outstanding victory! You won the sudden-death tie-breaker playoff after ${totalDeals} deals!`
-        : `Congratulations! You had the most chips after ${totalDeals} deals and won the match!`)
-      : isPool
-        ? 'Congratulations! You are the last surviving player standing and won the pool pot!'
-        : isPoints13
-          ? 'Congratulations! You won your Point Rummy tournament table!'
-          : 'Congratulations! You won your tournament table!')
-    : (isDeals || isPool
-      ? (isTieBreaker
-        ? `Playoff finished after ${dealNum} deals. Review scores below.`
-        : `Final standings after ${dealNum} deals. Review scores below.`)
-      : isPoints13
-        ? 'Point Rummy tournament hand completed. Review scores below.'
-        : 'Tournament hand completed. Review scores below.');
-
-  const heroTitle = isScheduledTournament && isTournamentWinner && trnResult && !trnResult.isFinalTable && trnResult.status !== 'COMPLETED'
-    ? (isRoundEliminated
-      ? 'You Lose — Better Luck Next Tournament'
-      : isRoundAdvancing
-        ? 'You Are Eligible for Next Round!'
-        : `Round ${trnResult.roundNumber} Complete`)
-    : isScheduledTournament && trnResult?.status === 'COMPLETED'
-      ? ((trnResult.myPrizeRs ?? 0) > 0 ? `You Won ${trnResult.title}!` : 'You Lose — Better Luck Next Tournament')
-      : isTournamentWinner
-        ? trnFinalHeroTitle
-        : isIntermediateDeal
-          ? (isWinner ? `You Won Deal ${dealNum}!` : `${winnerName} Won Deal ${dealNum}`)
-          : (isWinner ? 'You Won the Hand!' : `${winnerName} Won the Hand`);
-
   const allRoundTablesDone = Boolean(
     trnResult && (trnResult.finishedTables ?? 0) >= Math.max(1, trnResult.totalTablesInRound ?? 1)
   );
   const nextRoundNum = (trnResult?.roundNumber ?? 1) + 1;
 
-  const heroSubtitle = isScheduledTournament && isTournamentWinner && trnResult && !trnResult.isFinalTable && trnResult.status !== 'COMPLETED'
-    ? (trnResult.nextTableId
-      ? `Qualified! Joining Round ${nextRoundNum} table automatically…`
-      : isRoundEliminated
-        ? 'You lose — better luck next tournament. You will not advance to the next round.'
-        : isRoundAdvancing
-          ? (scheduledRoundTime
-            ? `You are eligible for Round ${pendingRoundNum}! Next round is scheduled for ${scheduledRoundTime} — check Notifications for updates.`
-            : (isRoundSettled || allRoundTablesDone)
-              ? `Congratulations! You won and are eligible for Round ${pendingRoundNum}. You will receive a notification when Admin schedules the next round.`
-              : `You won your table and are eligible for Next Round! Waiting for other tables to finish (${trnResult.finishedTables ?? 1}/${trnResult.totalTablesInRound ?? 1}). You will receive a notification when Round ${nextRoundNum} is scheduled.`)
-          : (allRoundTablesDone
-            ? `All tables finished! Checking Round ${trnResult.roundNumber} qualifiers…`
-            : `Table finished. Checking qualifiers across remaining tables (${trnResult.finishedTables ?? 1}/${trnResult.totalTablesInRound ?? 1})…`))
-    : isScheduledTournament && trnResult?.status === 'COMPLETED'
-      ? ((trnResult.myPrizeRs ?? 0) > 0
-        ? `Congratulations! You are the Tournament Champion — ₹ ${formatAmount(Number(trnResult.myPrizeRs))} has been credited to your wallet!`
-        : `You finished Rank #${trnResult.myRank ?? '-'} in ${trnResult.title}. You lose — better luck next tournament!`)
-      : isTournamentWinner
-        ? trnFinalHeroSub
-        : isIntermediateDeal
-          ? (isDeals
-            ? (isTieBreaker
-              ? `Sudden-death playoff deal ${dealNum} completed! Playoff chips transferred.`
-              : `Deal ${dealNum} of ${totalDeals} completed. Chips transferred to the deal winner!`)
-            : `Deal completed. Penalties added to cumulative scores. Reach ${threshold} to get eliminated.`)
-          : isWinner
-            ? 'Valid declaration with 0 penalty points. All players’ cards and settlements are shown below.'
-            : 'Hand completed. Review all players’ showdown cards and final settlement below.';
+  const trnStatusBannerText = isScheduledTournament
+    ? isTournamentWinner && trnResult && !trnResult.isFinalTable && trnResult.status !== 'COMPLETED'
+      ? (trnResult.nextTableId
+        ? `Qualified! Joining Round ${nextRoundNum} table automatically…`
+        : isRoundEliminated
+          ? 'You lose — better luck next tournament. Eliminated from next round.'
+          : isRoundAdvancing
+            ? (scheduledRoundTime
+              ? `Qualified for Round ${pendingRoundNum} (Scheduled ${scheduledRoundTime})`
+              : (isRoundSettled || allRoundTablesDone)
+                ? `Qualified for Round ${pendingRoundNum} · Awaiting Admin schedule`
+                : `Qualified for Next Round · Waiting other tables (${trnResult.finishedTables ?? 1}/${trnResult.totalTablesInRound ?? 1})`)
+            : (allRoundTablesDone
+              ? `All tables finished · Checking Round ${trnResult.roundNumber} qualifiers…`
+              : `Table finished · Checking qualifiers (${trnResult.finishedTables ?? 1}/${trnResult.totalTablesInRound ?? 1})…`))
+      : trnResult?.status === 'COMPLETED'
+        ? ((trnResult.myPrizeRs ?? 0) > 0
+          ? `Tournament Champion! +₹ ${formatAmount(Number(trnResult.myPrizeRs))} credited to your wallet!`
+          : `Finished Rank #${trnResult.myRank ?? '-'} in ${trnResult.title}`)
+        : null
+    : null;
 
-  const useThreeColumnStrip = isIntermediateDeal && !isPrivateRoom;
+  const hasTournamentRankings = Boolean(
+    isScheduledTournament && trnResult?.status === 'COMPLETED' && trnResult.finalRankings.length > 0
+  );
   const viewerNetAmount = viewerSettlement?.netRs ?? 0;
-  const viewerNetFormatted = isFreePrivateRoom
-    ? 'Free'
-    : viewerNetAmount > 0
-      ? `+₹ ${formatAmount(viewerNetAmount)}`
-      : viewerNetAmount < 0
-        ? `-₹ ${formatAmount(Math.abs(viewerNetAmount))}`
-        : '₹ 0';
-  const viewerNetToneClass = !isFreePrivateRoom && viewerNetAmount > 0
-    ? 'his-tx-amount--credit'
-    : !isFreePrivateRoom && viewerNetAmount < 0
-      ? 'his-tx-amount--debit'
-      : '';
+  const effectiveTab =
+    activeTab === 'scorecard' && !isMultiDealGame
+      ? 'cards'
+      : activeTab === 'rankings' && !hasTournamentRankings
+        ? 'cards'
+        : activeTab;
 
   return (
     <div
       ref={containerRef}
       className="result-page-screen"
-      role="region"
-      aria-label="Game Showdown Result Page"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Game Score Window"
       onWheel={onWheel}
       onTouchStart={onTouchStart}
       onTouchMove={onTouchMove}
       onTouchEnd={onTouchEnd}
     >
-      <div className="res-panel">
-        {/* Top Row — matching HistoryPage .his-topbar-row */}
-        <header className="his-topbar-row res-topbar-row">
-          <button
-            type="button"
-            className="stake-back"
-            disabled={returningToRoom}
-            onClick={isPrivateRoom && !isIntermediateDeal ? handleLeavePrivateRoom : handleLeave}
-            title="Leave table and return to lobby"
-          >
-            <span className="stake-back-icon" aria-hidden="true">
-              <ArrowLeft size={14} strokeWidth={2.75} />
-            </span>
-            Leave Table
-          </button>
+      <div className="res-panel jw-panel">
+        <div className="jw-window">
+          {/* Header Bar — Clean Crimson & Gold Royal Header matching Junglee Score Window layout */}
+          <header className="jw-header">
+            <button
+              type="button"
+              className="jw-header-leave"
+              disabled={returningToRoom}
+              onClick={isPrivateRoom && !isIntermediateDeal ? handleLeavePrivateRoom : handleLeave}
+              title={isPrivateRoom && !isIntermediateDeal ? 'Leave Room' : 'Leave Table'}
+            >
+              <LogOut size={16} strokeWidth={2.4} />
+              <span className="jw-leave-text">{isPrivateRoom && !isIntermediateDeal ? 'Leave Room' : 'Leave'}</span>
+            </button>
 
-          <div className="res-topbar-right">
-            <SoundToggle compact />
-            <FullscreenToggle compact />
-            <span className="his-refresh-btn res-table-pill" title={`Table ${gameState.tableId ?? 'T1'}`}>
-              {isPrivateRoom && privateRoomCode
-                ? `Room #${privateRoomCode}`
-                : isScheduledTournament
-                  ? `Tournament · R${trnResult?.roundNumber ?? 1}`
-                  : `Table #${shortTableRef(gameState.tableId)}`}
-            </span>
-          </div>
-        </header>
-
-        {/* Main Flat Royal Rummy Ledger Card — matching .stake-card.his-card */}
-        <main className="stake-card his-card res-card">
-          <span className="stake-suit stake-suit-tl" aria-hidden="true">♠</span>
-          <span className="stake-suit stake-suit-tr" aria-hidden="true">♦</span>
-          <span className="stake-suit stake-suit-bl" aria-hidden="true">♣</span>
-          <span className="stake-suit stake-suit-br" aria-hidden="true">♥</span>
-
-          <div className="stake-emblem res-emblem">
-            <div className="stake-ribbon">
-              <h2>{ribbonTitle}</h2>
-              <p>{ribbonSubtitle}</p>
+            <div className="jw-header-center">
+              <h2 className="jw-title">{windowTitle}</h2>
+              <span className="jw-mode-sub">
+                {modeBadgeLabel}
+                {gameState.tableId && !isPrivateRoom && !isScheduledTournament ? ` · #${shortTableRef(gameState.tableId)}` : ''}
+              </span>
             </div>
-          </div>
 
-          {/* Outcome Headline & Contextual Banners */}
-          <section className="res-hero">
-            <h1 className={`res-hero-title${heroPositive ? ' res-hero-title--win' : ''}`}>
-              {heroPositive && <Sparkles size={20} color="#f6dc8a" aria-hidden="true" />}
-              <span>{heroTitle}</span>
-            </h1>
-            <p className="res-hero-subtitle">{heroSubtitle}</p>
+            <div className="jw-header-right">
+              <SoundToggle compact />
+              <FullscreenToggle compact />
+            </div>
+          </header>
 
-            {isIntermediateDeal && (
-              <div className="res-countdown-pill">
-                <RotateCcw size={13} className="his-spin" />
-                {split?.requestedBy ? (
-                  <span>Split decision in <strong>{dealCountdown}s</strong>...</span>
-                ) : (
-                  <span>Next Deal starting in <strong>{dealCountdown}s</strong>...</span>
-                )}
-              </div>
-            )}
-          </section>
-
-          {isPool && viewerEliminated && (
-            <div className="res-notice res-notice--row res-notice--danger">
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <AlertCircle size={16} color={gameState?.canRejoin ? '#6ee7b7' : '#fda4af'} />
-                <div>
-                  <div className="res-notice-head">Eliminated ({viewerCum}/{threshold} pts)</div>
-                  <div className="res-notice-sub">
-                    {gameState?.canRejoin
-                      ? `Eligible to Re-Join at ${gameState.rejoinScore} pts!`
-                      : 'Re-Join is not available now.'}
+          {/* Compact Contextual Alerts / Multi-Deal / Tournament Strip */}
+          {(isMultiDealGame || hasTournamentRankings || trnStatusBannerText || (isPool && viewerEliminated) || split || splitPayouts || isTournamentWinner) && (
+            <div className="jw-alerts-stack">
+              {isTournamentWinner && !isScheduledTournament && (
+                <div className={`res-notice res-notice--row ${heroPositive ? 'res-notice--success' : 'res-notice--info'}`}>
+                  <div className="jw-alert-inline">
+                    <Trophy size={15} color="#fbbf24" />
+                    <div>
+                      <div className="res-notice-head">
+                        {gameState.tournamentWinnerId === playerId
+                          ? (isDeals ? (isTieBreaker ? 'Playoff Champion!' : 'Deals Match Champion!') : 'Pool Champion!')
+                          : `${winnerName} Won the ${isDeals ? (isTieBreaker ? 'Playoff' : 'Deals Match') : 'Pool Tournament'}`}
+                      </div>
+                      <div className="res-notice-sub">
+                        {!isFreePrivateRoom && `Winner Payout: ₹ ${formatAmount(Number(displayPrize))}`}
+                        {viewerNetAmount !== 0 && !isFreePrivateRoom && ` · Your Net: ${viewerNetAmount > 0 ? `+₹ ${formatAmount(viewerNetAmount)}` : `-₹ ${formatAmount(Math.abs(viewerNetAmount))}`}`}
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
-
-              {gameState?.canRejoin && (
-                <button
-                  type="button"
-                  className="res-inline-btn res-inline-btn--accept"
-                  onClick={() => {
-                    soundEngine.play('click');
-                    socketClient.rejoinTable();
-                  }}
-                >
-                  Re-Join (₹{rejoinFee})
-                </button>
               )}
-            </div>
-          )}
 
-          {split && (
-            <div className="res-notice res-notice--info">
-              <div className="res-notice-head">
-                {split.requestedBy
-                  ? `${nameOf(split.requestedBy)} asked to split the prize`
-                  : 'Split the prize and end the game?'}
-              </div>
-              <div className="res-split-grid">
-                {Object.entries(split.payouts).map(([pid, amount]) => (
-                  <React.Fragment key={pid}>
-                    <span>{nameOf(pid)}</span>
-                    <strong className="his-tx-amount--credit">₹ {formatAmount(Number(amount))}</strong>
-                    <span className="res-notice-sub">
-                      {split.requestedBy ? (split.acceptedBy.includes(pid) ? '✓ Accepted' : 'Waiting…') : ''}
-                    </span>
-                  </React.Fragment>
-                ))}
-              </div>
-              <div className="res-notice-sub">
-                Shares follow drops left: each extra drop is worth one entry fee (₹{stakeTier}), the rest is shared equally. Everyone must accept.
-              </div>
-              <div className="res-notice-actions">
-                {split.canRequest && (
-                  <button
-                    type="button"
-                    className="res-inline-btn"
-                    onClick={() => {
-                      soundEngine.play('click');
-                      socketClient.requestSplit();
-                    }}
-                  >
-                    Request Split
-                  </button>
-                )}
-                {split.awaitingMyAnswer && (
-                  <>
+              {trnStatusBannerText && (
+                <div className={`res-notice res-notice--row ${isRoundEliminated ? 'res-notice--danger' : heroPositive ? 'res-notice--success' : 'res-notice--info'}`}>
+                  <div className="jw-alert-inline">
+                    <Trophy size={15} color={isRoundEliminated ? '#fda4af' : '#fbbf24'} />
+                    <span className="res-notice-head">{trnStatusBannerText}</span>
+                  </div>
+                </div>
+              )}
+
+              {isPool && viewerEliminated && (
+                <div className="res-notice res-notice--row res-notice--danger">
+                  <div className="jw-alert-inline">
+                    <AlertCircle size={15} color={gameState?.canRejoin ? '#6ee7b7' : '#fda4af'} />
+                    <div>
+                      <div className="res-notice-head">Eliminated ({viewerCum}/{threshold} pts)</div>
+                      <div className="res-notice-sub">
+                        {gameState?.canRejoin
+                          ? `Eligible to Re-Join at ${gameState.rejoinScore} pts!`
+                          : 'Re-Join is not available right now.'}
+                      </div>
+                    </div>
+                  </div>
+                  {gameState?.canRejoin && (
                     <button
                       type="button"
                       className="res-inline-btn res-inline-btn--accept"
                       onClick={() => {
                         soundEngine.play('click');
-                        socketClient.respondSplit(true);
+                        socketClient.rejoinTable();
                       }}
                     >
-                      Accept
+                      Re-Join (₹{rejoinFee})
                     </button>
+                  )}
+                </div>
+              )}
+
+              {split && (
+                <div className="res-notice res-notice--info">
+                  <div className="jw-split-row">
+                    <div className="res-notice-head">
+                      {split.requestedBy
+                        ? `${nameOf(split.requestedBy)} asked to split the prize`
+                        : 'Split the prize and end the game?'}
+                    </div>
+                    <div className="res-notice-actions">
+                      {split.canRequest && (
+                        <button
+                          type="button"
+                          className="res-inline-btn"
+                          onClick={() => {
+                            soundEngine.play('click');
+                            socketClient.requestSplit();
+                          }}
+                        >
+                          Request Split
+                        </button>
+                      )}
+                      {split.awaitingMyAnswer && (
+                        <>
+                          <button
+                            type="button"
+                            className="res-inline-btn res-inline-btn--accept"
+                            onClick={() => {
+                              soundEngine.play('click');
+                              socketClient.respondSplit(true);
+                            }}
+                          >
+                            Accept
+                          </button>
+                          <button
+                            type="button"
+                            className="res-inline-btn res-inline-btn--decline"
+                            onClick={() => {
+                              soundEngine.play('click');
+                              socketClient.respondSplit(false);
+                            }}
+                          >
+                            Decline
+                          </button>
+                        </>
+                      )}
+                      {split.requestedBy && !split.awaitingMyAnswer && (
+                        <span className="res-notice-sub">Waiting for other players…</span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="res-split-grid">
+                    {Object.entries(split.payouts).map(([pid, amount]) => (
+                      <React.Fragment key={pid}>
+                        <span>{nameOf(pid)}</span>
+                        <strong className="his-tx-amount--credit">₹ {formatAmount(Number(amount))}</strong>
+                        <span className="res-notice-sub">
+                          {split.requestedBy ? (split.acceptedBy.includes(pid) ? '✓ Accepted' : 'Waiting…') : ''}
+                        </span>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {splitPayouts && (
+                <div className="res-notice res-notice--success">
+                  <div className="res-notice-head">
+                    {isDeals ? 'Tie-breakers level: prize shared' : 'Prize split agreed'}
+                  </div>
+                  <div className="res-split-grid res-split-grid--done">
+                    {Object.entries(splitPayouts).map(([pid, amount]) => (
+                      <React.Fragment key={pid}>
+                        <span>{nameOf(pid)}</span>
+                        <strong className="his-tx-amount--credit">+₹ {formatAmount(Number(amount))}</strong>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {(isMultiDealGame || hasTournamentRankings) && (
+                <div className="jw-tabs-bar">
+                  <div className="jw-tabs-group">
                     <button
                       type="button"
-                      className="res-inline-btn res-inline-btn--decline"
+                      className={`jw-tab-btn${effectiveTab === 'cards' ? ' is-active' : ''}`}
                       onClick={() => {
                         soundEngine.play('click');
-                        socketClient.respondSplit(false);
+                        setActiveTab('cards');
                       }}
                     >
-                      Decline
+                      Showdown Cards
                     </button>
-                  </>
-                )}
-                {split.requestedBy && !split.awaitingMyAnswer && (
-                  <span className="res-notice-sub">Waiting for the other players to answer…</span>
-                )}
-              </div>
-            </div>
-          )}
-
-          {splitPayouts && (
-            <div className="res-notice res-notice--success">
-              <div className="res-notice-head">
-                {isDeals ? 'Still level on chips after the tie-breakers: prize shared' : 'Prize split agreed'}
-              </div>
-              <div className="res-split-grid res-split-grid--done">
-                {Object.entries(splitPayouts).map(([pid, amount]) => (
-                  <React.Fragment key={pid}>
-                    <span>{nameOf(pid)}</span>
-                    <strong className="his-tx-amount--credit">+₹ {formatAmount(Number(amount))}</strong>
-                  </React.Fragment>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Flat 3- or 4-Column Summary Strip (Exact HistoryPage .his-summary-strip layout) */}
-          <div className={`his-summary-strip res-summary-strip${useThreeColumnStrip ? ' res-summary-strip--three' : ''}`}>
-            {isIntermediateDeal ? (
-              isDeals ? (
-                <>
-                  {isPrivateRoom && (
-                    <div className="his-stat">
-                      <span className="his-stat-label">Room Code</span>
-                      <strong className="his-stat-value his-stat-value--gold">#{privateRoomCode || 'PRV'}</strong>
-                    </div>
-                  )}
-                  <div className="his-stat">
-                    <span className="his-stat-label">{isPrivateRoom ? 'Prize Pot' : 'Tournament Prize'}</span>
-                    <strong className="his-stat-value his-stat-value--gold">₹ {formatAmount(Number(displayPrize))}</strong>
+                    {isMultiDealGame && (
+                      <button
+                        type="button"
+                        className={`jw-tab-btn${effectiveTab === 'scorecard' ? ' is-active' : ''}`}
+                        onClick={() => {
+                          soundEngine.play('click');
+                          setActiveTab('scorecard');
+                        }}
+                      >
+                        {isDeals ? `${totalDeals}-Deals Scorecard` : `Pool ${threshold} Rounds`}
+                      </button>
+                    )}
+                    {hasTournamentRankings && (
+                      <button
+                        type="button"
+                        className={`jw-tab-btn${effectiveTab === 'rankings' ? ' is-active' : ''}`}
+                        onClick={() => {
+                          soundEngine.play('click');
+                          setActiveTab('rankings');
+                        }}
+                      >
+                        Final Standings
+                      </button>
+                    )}
                   </div>
-                  <div className="his-stat">
-                    <span className="his-stat-label">Current Deal</span>
-                    <strong className="his-stat-value">
-                      {isTieBreaker ? `Deal ${dealNum} (Playoff)` : `Deal ${dealNum} of ${totalDeals}`}
-                    </strong>
-                  </div>
-                  <div className="his-stat">
-                    <span className="his-stat-label">Chip Leader</span>
-                    <strong className="his-stat-value his-tx-amount--credit">
-                      {allPlayers[0]?.name ?? 'Leader'} ({allPlayers[0]?.chipBalance ?? 0})
-                    </strong>
-                  </div>
-                </>
-              ) : (
-                <>
-                  {isPrivateRoom && (
-                    <div className="his-stat">
-                      <span className="his-stat-label">Room Code</span>
-                      <strong className="his-stat-value his-stat-value--gold">#{privateRoomCode || 'PRV'}</strong>
-                    </div>
-                  )}
-                  <div className="his-stat">
-                    <span className="his-stat-label">Pool Prize Pot</span>
-                    <strong className="his-stat-value his-stat-value--gold">₹ {formatAmount(Number(displayPrize))}</strong>
-                  </div>
-                  <div className="his-stat">
-                    <span className="his-stat-label">Elimination Limit</span>
-                    <strong className="his-stat-value his-tx-amount--debit">{threshold} pts</strong>
-                  </div>
-                  <div className="his-stat">
-                    <span className="his-stat-label">Survivors</span>
-                    <strong className="his-stat-value his-tx-amount--credit">
-                      {allPlayers.filter((p) => !p.isEliminated).length} / {allPlayers.length}
-                    </strong>
-                  </div>
-                </>
-              )
-            ) : isScheduledTournament ? (
-              trnResult?.status === 'COMPLETED' ? (
-                <>
-                  <div className="his-stat">
-                    <span className="his-stat-label">Fixed Prize Pool</span>
-                    <strong className="his-stat-value his-stat-value--gold">
-                      ₹ {formatAmount(Number(trnResult.fixedPrizeRs ?? 0))}
-                    </strong>
-                  </div>
-                  <div className="his-stat">
-                    <span className="his-stat-label">Your Final Rank</span>
-                    <strong className="his-stat-value">{trnResult.myRank ? `#${trnResult.myRank}` : '—'}</strong>
-                  </div>
-                  <div className="his-stat">
-                    <span className="his-stat-label">{(trnResult.myPrizeRs ?? 0) > 0 ? 'Prize Credited' : 'Your Prize'}</span>
-                    <strong className={`his-stat-value ${(trnResult.myPrizeRs ?? 0) > 0 ? 'his-tx-amount--credit' : ''}`}>
-                      {(trnResult.myPrizeRs ?? 0) > 0
-                        ? `+₹ ${formatAmount(Number(trnResult.myPrizeRs))}`
-                        : '₹ 0'}
-                    </strong>
-                  </div>
-                  <div className="his-stat">
-                    <span className="his-stat-label">Result</span>
-                    <strong className={`his-stat-value ${(trnResult.myPrizeRs ?? 0) > 0 ? 'his-tx-amount--credit' : 'his-tx-amount--debit'}`}>
-                      {(trnResult.myPrizeRs ?? 0) > 0 ? 'Champion' : 'Completed'}
-                    </strong>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="his-stat">
-                    <span className="his-stat-label">Tournament</span>
-                    <strong className="his-stat-value his-stat-value--gold">{trnResult?.title || 'Tournament'}</strong>
-                  </div>
-                  <div className="his-stat">
-                    <span className="his-stat-label">Round</span>
-                    <strong className="his-stat-value">
-                      {trnResult ? `Round ${trnResult.roundNumber}${trnResult.totalRounds > 1 ? ` / ${trnResult.totalRounds}` : ''}` : 'Round 1'}
-                    </strong>
-                  </div>
-                  <div className="his-stat">
-                    <span className="his-stat-label">Tables Done</span>
-                    <strong className="his-stat-value">
-                      {trnResult ? `${trnResult.finishedTables ?? 1} / ${trnResult.totalTablesInRound ?? 1}` : '1 / 1'}
-                    </strong>
-                  </div>
-                  <div className="his-stat">
-                    <span className="his-stat-label">Round Status</span>
-                    <strong
-                      className={`his-stat-value ${isRoundEliminated
-                        ? 'his-tx-amount--debit'
-                        : isRoundAdvancing
-                          ? 'his-tx-amount--credit'
-                          : 'his-stat-value--gold'
-                        }`}
-                    >
-                      {trnResult?.nextTableId
-                        ? `Starting R${nextRoundNum}…`
-                        : isRoundEliminated
-                          ? 'Eliminated'
-                          : scheduledRoundTime
-                            ? `R${pendingRoundNum} @ ${scheduledRoundTime}`
-                            : (isRoundSettled || allRoundTablesDone) && isRoundAdvancing
-                              ? 'Eligible · Awaiting Schedule'
-                              : isRoundAdvancing
-                                ? 'Eligible · Waiting Tables'
-                                : 'Checking…'}
-                    </strong>
-                  </div>
-                </>
-              )
-            ) : isFreePrivateRoom ? (
-              <>
-                <div className="his-stat">
-                  <span className="his-stat-label">Room Code</span>
-                  <strong className="his-stat-value his-stat-value--gold">#{privateRoomCode || 'PRV'}</strong>
-                </div>
-                <div className="his-stat">
-                  <span className="his-stat-label">Room Mode</span>
-                  <strong className="his-stat-value">Free Practice</strong>
-                </div>
-                <div className="his-stat">
-                  <span className="his-stat-label">Winner</span>
-                  <strong className="his-stat-value his-tx-amount--credit">{winnerName}</strong>
-                </div>
-                <div className="his-stat">
-                  <span className="his-stat-label">Your Result</span>
-                  <strong className={`his-stat-value ${isWinner ? 'his-tx-amount--credit' : 'his-tx-amount--debit'}`}>
-                    {isWinner ? 'Won' : myStatus === 'DROPPED' ? 'Dropped' : 'Lost'}
-                  </strong>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="his-stat">
-                  <span className="his-stat-label">Gross Pot</span>
-                  <strong className="his-stat-value">₹ {formatAmount(Number(displayGrossPot))}</strong>
-                </div>
-                <div className="his-stat">
-                  <span className="his-stat-label">Fee (15%)</span>
-                  <strong className="his-stat-value his-stat-value--gold">₹ {formatAmount(Number(displayRake))}</strong>
-                </div>
-                <div className="his-stat">
-                  <span className="his-stat-label">
-                    {splitPayouts ? 'Prize (Split)' : isPool ? 'Pool Prize' : isDeals ? 'Deals Prize' : 'Winner Payout'}
-                  </span>
-                  <strong className="his-stat-value his-tx-amount--credit">+₹ {formatAmount(Number(displayPrize))}</strong>
-                  {(isPointsBased || isPool || isDeals) && (
-                    <span className="res-stat-sub">
-                      Total Credit: ₹ {formatAmount(isPointsBased ? Number(stakeTier) + Number(displayPrize) : Number(displayPrize))}
+                  {isMultiDealGame && (
+                    <span className="jw-tab-meta">
+                      {isDeals
+                        ? (isTieBreaker ? `Playoff Deal ${dealNum}` : `Deal ${dealNum} of ${totalDeals}`)
+                        : `Limit: ${threshold} pts · Pool Pot: ₹${formatAmount(Number(displayPrize))}`}
                     </span>
                   )}
                 </div>
-                <div className="his-stat">
-                  <span className="his-stat-label">Your Net</span>
-                  <strong className={`his-stat-value ${viewerNetToneClass}`}>{viewerNetFormatted}</strong>
-                </div>
-              </>
-            )}
-          </div>
-
-          {/* Final Tournament Standings & Payouts — Flat History Row List */}
-          {isScheduledTournament && trnResult?.status === 'COMPLETED' && trnResult.finalRankings.length > 0 && (
-            <section className="res-section" aria-label="Tournament Final Payouts">
-              <div className="res-section-head">
-                <div className="res-section-title">
-                  <Trophy size={14} />
-                  <span>Final Tournament Payouts ({trnResult.title})</span>
-                </div>
-                <span className="his-row-tag">
-                  Fixed Prize: ₹ {formatAmount(Number(trnResult.fixedPrizeRs ?? 0))}
-                </span>
-              </div>
-
-              <div className="his-list">
-                {trnResult.finalRankings.map((fr) => {
-                  const isChamp = fr.prizeRs > 0;
-                  const isMe = fr.playerId === playerId;
-                  return (
-                    <div
-                      key={fr.rank}
-                      className={`his-row${isChamp ? ' res-row--winner' : ''}`}
-                    >
-                      <div className="res-row-player">
-                        <span className={`res-rank-pill${fr.rank === 1 || isChamp ? ' res-rank-pill--winner' : ''}`}>
-                          #{fr.rank}
-                        </span>
-                        <div className="his-row-main">
-                          <div className="his-row-title-line">
-                            <span className="his-row-variant">{fr.displayName || fr.playerId}</span>
-                            {isMe && <span className="his-row-tag">YOU</span>}
-                          </div>
-                          <div className="his-row-date">Rank #{fr.rank}</div>
-                        </div>
-                      </div>
-
-                      <div className="his-row-meta">
-                        <span className={isChamp ? 'his-tx-amount his-tx-amount--credit' : 'his-row-score'}>
-                          {isChamp ? `+₹ ${formatAmount(Number(fr.prizeRs))}` : '₹ 0'}
-                        </span>
-                        <span className={`his-badge ${isChamp ? 'his-badge--won' : 'his-badge--neutral'}`}>
-                          {isChamp ? 'Tournament Winner' : 'Runner-up'}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
+              )}
+            </div>
           )}
 
-          {/* Multi-Deal Scoreboard Breakdown */}
-          {isMultiDealGame && (
-            <section className="res-section" aria-label="Tournament All Deals Scoreboard">
-              <div className="res-section-head">
-                <div className="res-section-title">
-                  <Trophy size={14} />
-                  <span>
-                    {isDeals
-                      ? (isTieBreaker ? 'Deals Sudden-Death Playoff Scorecard' : `${totalDeals} Deals Scorecard`)
-                      : `Pool ${threshold} Rounds Breakdown`}
-                  </span>
+          {/* Body */}
+          <main className="jw-body">
+            {effectiveTab === 'rankings' && trnResult ? (
+              <div className="jw-subview-pad">
+                <div className="res-table-subhead">
+                  <span>Final Tournament Payouts ({trnResult.title})</span>
+                  <span>Fixed Prize: ₹ {formatAmount(Number(trnResult.fixedPrizeRs ?? 0))}</span>
                 </div>
-                <span className="his-row-tag">
-                  {isDeals
-                    ? (isTieBreaker ? 'Sudden-Death Tie-Breaker' : `Starting Chips: ${totalDeals * 80}`)
-                    : `Elimination Limit: ${threshold} pts`}
-                </span>
+                <div className="his-list">
+                  {trnResult.finalRankings.map((fr) => {
+                    const isChamp = fr.prizeRs > 0;
+                    const isMe = fr.playerId === playerId;
+                    return (
+                      <div key={fr.rank} className={`his-row${isChamp ? ' res-row--winner' : ''}`}>
+                        <div className="res-row-player">
+                          <span className={`res-rank-pill${fr.rank === 1 || isChamp ? ' res-rank-pill--winner' : ''}`}>
+                            #{fr.rank}
+                          </span>
+                          <div className="his-row-main">
+                            <div className="his-row-title-line">
+                              <span className="his-row-variant">{fr.displayName || fr.playerId}</span>
+                              {isMe && <span className="his-row-tag">YOU</span>}
+                            </div>
+                            <div className="his-row-date">Rank #{fr.rank}</div>
+                          </div>
+                        </div>
+                        <div className="his-row-meta">
+                          <span className={isChamp ? 'his-tx-amount his-tx-amount--credit' : 'his-row-score'}>
+                            {isChamp ? `+₹ ${formatAmount(Number(fr.prizeRs))}` : '₹ 0'}
+                          </span>
+                          <span className={`his-badge ${isChamp ? 'his-badge--won' : 'his-badge--neutral'}`}>
+                            {isChamp ? 'Tournament Winner' : 'Runner-up'}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-
-              <div className="res-ledger-scroll">
+            ) : effectiveTab === 'scorecard' && isMultiDealGame ? (
+              <div className="res-ledger-scroll jw-subview-pad">
                 <table className="royal-scoreboard-table res-ledger-table">
                   <thead>
                     <tr>
-                      <th style={{ textAlign: 'left', minWidth: '140px' }}>Player</th>
+                      <th style={{ textAlign: 'left', minWidth: '130px' }}>Player</th>
                       {Array.from({ length: maxRecordedDeals }).map((_, idx) => (
-                        <th key={idx} style={{ textAlign: 'center', minWidth: '68px' }}>
+                        <th key={idx} style={{ textAlign: 'center', minWidth: '62px' }}>
                           {isDeals && idx + 1 > scheduledDeals ? (
                             <span className="res-sub-gold">Playoff {idx + 1}</span>
                           ) : (
@@ -1285,13 +1138,13 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
                           )}
                         </th>
                       ))}
-                      <th style={{ textAlign: 'center', minWidth: '105px' }}>
-                        {isDeals ? 'Chips Balance' : 'Total Points'}
+                      <th style={{ textAlign: 'center', minWidth: '96px' }}>
+                        {isDeals ? 'Chips' : 'Total Pts'}
                       </th>
                       {!isIntermediateDeal && !isScheduledTournament && (
-                        <th style={{ textAlign: 'center', minWidth: '100px' }}>Net Payout</th>
+                        <th style={{ textAlign: 'center', minWidth: '90px' }}>Net Payout</th>
                       )}
-                      <th style={{ textAlign: 'right', minWidth: '90px' }}>Rank &amp; Status</th>
+                      <th style={{ textAlign: 'right', minWidth: '80px' }}>Status</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1312,35 +1165,21 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
                         <tr key={p.playerId} className={rowClass}>
                           <td>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                              <div
-                                style={{
-                                  width: '26px',
-                                  height: '26px',
-                                  borderRadius: '50%',
-                                  overflow: 'hidden',
-                                  border: `1.5px solid ${isTournamentChamp ? '#f6dc8a' : 'rgba(212, 175, 55, 0.25)'}`,
-                                  background: '#1a0a0c',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  flexShrink: 0,
-                                }}
-                              >
+                              <div className="jw-mini-avatar">
                                 {p.avatarPhoto ? (
-                                  <img src={p.avatarPhoto} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                  <img src={p.avatarPhoto} alt="" />
                                 ) : (
-                                  <span style={{ fontSize: '11px', color: '#f6dc8a' }}>#</span>
+                                  <span>#</span>
                                 )}
                               </div>
-
                               <div style={{ textAlign: 'left' }}>
-                                <div className="his-row-variant" style={{ color: p.isMe ? '#f6dc8a' : '#fff8ea', fontSize: '12.5px' }}>
+                                <div className="his-row-variant" style={{ color: p.isMe ? '#f6dc8a' : '#fff8ea', fontSize: '12px' }}>
                                   {p.name}
-                                  {p.isMe && <span className="his-row-tag" style={{ marginLeft: '6px' }}>YOU</span>}
+                                  {p.isMe && <span className="his-row-tag" style={{ marginLeft: '5px' }}>ME</span>}
                                 </div>
                                 <div className="his-row-date">
-                                  {isTournamentChamp && <span className="res-sub-gold" style={{ marginRight: '6px' }}>Champion</span>}
-                                  {!isDeals && isDanger && <span className="his-tx-amount--debit" style={{ marginRight: '6px' }}>Danger</span>}
+                                  {isTournamentChamp && <span className="res-sub-gold" style={{ marginRight: '5px' }}>Champion</span>}
+                                  {!isDeals && isDanger && <span className="his-tx-amount--debit" style={{ marginRight: '5px' }}>Danger</span>}
                                   {p.isBot && <span>AI</span>}
                                 </div>
                               </div>
@@ -1355,7 +1194,7 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
                                 {pts === 0 ? (
                                   <span className="royal-score-pill royal-score-pill--win">0 pts</span>
                                 ) : pts !== null ? (
-                                  <span className="royal-score-pill royal-score-pill--penalty">+{pts} pts</span>
+                                  <span className="royal-score-pill royal-score-pill--penalty">+{pts}</span>
                                 ) : (
                                   <span style={{ color: 'rgba(231, 222, 203, 0.45)' }}>—</span>
                                 )}
@@ -1365,14 +1204,14 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
 
                           <td style={{ textAlign: 'center' }}>
                             {isDeals ? (
-                              <span className="res-sub-gold" style={{ fontSize: '13px', fontWeight: 800 }}>
-                                {p.chipBalance ?? 0} chips
+                              <span className="res-sub-gold" style={{ fontSize: '12.5px', fontWeight: 800 }}>
+                                {p.chipBalance ?? 0}
                               </span>
                             ) : (
                               <>
-                                <div style={{ fontWeight: 800, fontSize: '12.5px', color: scoreColor }}>
+                                <div style={{ fontWeight: 800, fontSize: '12px', color: scoreColor }}>
                                   {p.cumulativeScore ?? 0}{' '}
-                                  <span style={{ fontSize: '10.5px', color: 'rgba(231, 222, 203, 0.55)' }}>/ {threshold}</span>
+                                  <span style={{ fontSize: '10px', color: 'rgba(231, 222, 203, 0.55)' }}>/ {threshold}</span>
                                 </div>
                                 <div className="royal-score-bar-bg">
                                   <div
@@ -1417,319 +1256,315 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
                   </tbody>
                 </table>
               </div>
-            </section>
-          )}
-
-          {/* Showdown Scoreboard — Flat History Ledger Rows + Showdown Cards */}
-          <section className="res-section" aria-label="Showdown Scoreboard">
-            <div className="res-section-head">
-              <div className="res-section-title">
-                <Layers size={14} />
-                <span>{isMultiDealGame ? `Deal ${dealNum} Showdown Cards` : 'Showdown Scoreboard'}</span>
-              </div>
-            </div>
-
-            <div className="res-table-subhead">
-              <span>Player &amp; Status</span>
-              <span>{isScheduledTournament ? 'Points & Chips' : 'Points & Net Payout'}</span>
-            </div>
-
-            <div className="his-list res-showdown-list">
-              {allPlayers.map((p, pRankIdx) => {
-                const won = p.isWinner;
-
-                let playerGroups: ShowdownGroup[] = [];
-                const submittedMeld = gameState.submittedMelds?.[p.playerId];
-
-                if (won) {
-                  playerGroups = autoGroupShowdownCards(
-                    p.hand,
-                    gameState.cutJoker,
-                    true,
-                    gameState.winningGroups,
-                    isRummy21
-                  );
-                } else if (submittedMeld && submittedMeld.length > 0) {
-                  const mapped = submittedMeld.map((g) => {
-                    const groupType = evaluateCardGroup(g.cards, gameState.cutJoker);
-                    return {
-                      type: groupType,
-                      cards: sortGroupCardsForDisplay(g.cards, groupType, gameState.cutJoker),
-                      pts: 0,
-                    };
-                  });
-                  playerGroups = applyRummyGroupPenalties(mapped, gameState.cutJoker, false, isRummy21);
-                } else if (
-                  p.isMe &&
-                  myVisualGroups &&
-                  myVisualGroups.length > 0 &&
-                  myVisualGroups.some((g) => g.cards.length > 0)
-                ) {
-                  const mapped = myVisualGroups.map((g) => ({
-                    type: g.groupType,
-                    cards: sortGroupCardsForDisplay(g.cards, g.groupType, gameState.cutJoker),
-                    pts: 0,
-                  }));
-                  playerGroups = applyRummyGroupPenalties(mapped, gameState.cutJoker, false, isRummy21);
-                } else {
-                  playerGroups = autoGroupShowdownCards(
-                    p.hand,
-                    gameState.cutJoker,
-                    false,
-                    undefined,
-                    isRummy21
-                  );
-                }
-
-                const { pLoss, pRefund, netRs, totalCredit, isSettledWinner } = computePlayerSettlement(p);
-
-                const rowNetText = isScheduledTournament
-                  ? (isDeals ? (won ? 'Won Table' : `-${p.score} chips`) : won ? '0 pts' : `+${p.score} pts`)
-                  : isFreePrivateRoom
-                    ? (won ? 'Won' : 'Free')
-                    : netRs > 0
-                      ? `+₹ ${formatAmount(netRs)}`
-                      : netRs < 0
-                        ? `-₹ ${formatAmount(Math.abs(netRs))}`
-                        : pLoss > 0
-                          ? `-₹ ${formatAmount(pLoss)}`
-                          : '₹ 0';
-
-                const rowNetClass = isScheduledTournament
-                  ? (won ? 'his-tx-amount his-tx-amount--credit' : 'his-tx-amount his-tx-amount--debit')
-                  : isFreePrivateRoom || netRs === 0
-                    ? (won && isFreePrivateRoom ? 'his-badge his-badge--won' : 'his-row-score')
-                    : netRs > 0
-                      ? 'his-tx-amount his-tx-amount--credit'
-                      : 'his-tx-amount his-tx-amount--debit';
-
-                return (
-                  <div
-                    key={p.playerId}
-                    className={`his-row res-row${won ? ' res-row--winner' : ''}`}
-                  >
-                    <div className="res-row-top">
-                      <div className="res-row-player">
-                        <span className={`res-rank-pill${won ? ' res-rank-pill--winner' : ''}`}>
-                          #{pRankIdx + 1}
-                        </span>
-
-                        <div className="his-row-main">
-                          <div className="his-row-title-line">
-                            <span className="his-row-variant">{p.name}</span>
-                            {p.isMe && <span className="his-row-tag">YOU</span>}
-                          </div>
-
-                          <div
-                            className={`his-badge res-status-inline ${won
-                              ? 'his-badge--won'
-                              : p.status === 'DROPPED' && !p.isEliminated
-                                ? 'his-badge--neutral'
-                                : 'his-badge--lost'
-                              }`}
-                          >
-                            {won ? (
-                              <>
-                                <CheckCircle2 size={11} />
-                                <span>
-                                  {isIntermediateDeal
-                                    ? 'Deal Winner'
-                                    : isPool
-                                      ? 'Pool Champion'
-                                      : isDeals
-                                        ? 'Deals Champion'
-                                        : 'Winner'}
-                                </span>
-                              </>
-                            ) : p.isEliminated ? (
-                              <>
-                                <AlertCircle size={11} />
-                                <span>Eliminated</span>
-                              </>
-                            ) : p.status === 'DROPPED' ? (
-                              <>
-                                <AlertCircle size={11} />
-                                <span>Dropped</span>
-                              </>
-                            ) : (
-                              <>
-                                <AlertCircle size={11} />
-                                <span>Lost</span>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="his-row-meta">
-                        {isIntermediateDeal ? (
-                          <>
-                            <span
-                              className={`his-tx-amount ${won && !p.isEliminated ? 'his-tx-amount--credit' : 'his-tx-amount--debit'
-                                }`}
-                            >
-                              {isDeals
-                                ? (won ? 'Won Deal' : `-${p.score} chips`)
-                                : (p.isEliminated ? 'OUT' : won ? '0 pts' : `+${p.score} pts`)}
-                            </span>
-                            <span className="his-row-date">
-                              {isDeals ? (
-                                <span className="res-sub-gold">{p.chipBalance ?? 0} chips</span>
-                              ) : (
-                                <span className={p.isEliminated ? 'his-tx-amount--debit' : 'res-sub-gold'}>
-                                  {p.cumulativeScore}/{threshold}
-                                </span>
-                              )}
-                            </span>
-                          </>
-                        ) : (
-                          <>
-                            <span className={rowNetClass}>{rowNetText}</span>
-                            {(!isScheduledTournament || isDeals) && (
-                              <span className="his-row-date">
-                                {isDeals ? (
-                                  <span className="res-sub-gold">
-                                    {p.chipBalance ?? 0} chips · {p.score} pts
-                                  </span>
-                                ) : (
-                                  <>
-                                    <span>{p.score} pts</span>
-                                    {isPool && (
-                                      <span className="res-sub-gold" style={{ marginLeft: '6px' }}>
-                                        (Total: {p.cumulativeScore})
-                                      </span>
-                                    )}
-                                  </>
-                                )}
-                                {!isScheduledTournament && !isFreePrivateRoom && pRefund !== undefined && pRefund > 0 && !isPool && !isDeals && (
-                                  <span className="res-sub-credit">
-                                    (+₹ {formatAmount(pRefund)} refund)
-                                  </span>
-                                )}
-                                {!isScheduledTournament && !isFreePrivateRoom && (isSettledWinner || splitPayouts?.[p.playerId] != null) && totalCredit > 0 && (
-                                  <span className="res-sub-credit">
-                                    (Total Credit: ₹ {formatAmount(totalCredit)})
-                                  </span>
-                                )}
-                              </span>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="result-row-cards-tray">
-                      {playerGroups && playerGroups.length > 0 ? (
-                        playerGroups.map((group, gIdx) => {
-                          const config = GROUP_CONFIG[group.type] ?? GROUP_CONFIG.INVALID;
-                          return (
-                            <div key={gIdx} className="result-card-group">
-                              <div className="result-group-header">
-                                <span
-                                  className="result-group-badge"
-                                  style={{ color: config.color, background: config.bg }}
-                                >
-                                  {config.label}
-                                </span>
-                                {group.pts > 0 && (
-                                  <span className="result-group-pts">{group.pts} pts</span>
-                                )}
-                              </div>
-
-                              <div className="result-group-fan">
-                                {group.cards.map((c, cIdx) => (
-                                  <div
-                                    key={c.instanceId || `${gIdx}-${cIdx}`}
-                                    className="result-card-slot"
-                                    style={{ zIndex: cIdx + 1 }}
-                                  >
-                                    <CardView card={c} wildJoker={gameState.cutJoker} />
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          );
-                        })
-                      ) : (
-                        <div className="result-cards-concealed">
-                          Cards concealed (Player dropped or sitting out)
-                        </div>
-                      )}
-                    </div>
+            ) : (
+              /* Core Junglee-Style Scoreboard Grid: Player | Result | Cards | Score | Won */
+              <div className="jw-table-wrap">
+                <div className="jw-grid jw-table-head">
+                  <div className="jw-th jw-th-player">Player</div>
+                  <div className="jw-th jw-th-result">Result</div>
+                  <div className="jw-th jw-th-cards">Cards</div>
+                  <div className="jw-th jw-th-score">Score</div>
+                  <div className="jw-th jw-th-won">
+                    {isIntermediateDeal
+                      ? (isDeals ? 'Chips' : 'Total')
+                      : isScheduledTournament
+                        ? 'Standing'
+                        : 'Won'}
                   </div>
-                );
-              })}
+                </div>
+
+                <div className="jw-table-body">
+                  {allPlayers.map((p, pRankIdx) => {
+                    const won = p.isWinner;
+                    const isChampion = isTournamentWinner && p.playerId === matchWinnerId;
+                    const isRowHighlighted = isChampion || (!isTournamentWinner && won);
+
+                    let playerGroups: ShowdownGroup[] = [];
+                    const submittedMeld = gameState.submittedMelds?.[p.playerId];
+
+                    if (won) {
+                      playerGroups = autoGroupShowdownCards(
+                        p.hand,
+                        gameState.cutJoker,
+                        true,
+                        gameState.winningGroups,
+                        isRummy21
+                      );
+                    } else if (submittedMeld && submittedMeld.length > 0) {
+                      const mapped = submittedMeld.map((g) => {
+                        const groupType = evaluateCardGroup(g.cards, gameState.cutJoker);
+                        return {
+                          type: groupType,
+                          cards: sortGroupCardsForDisplay(g.cards, groupType, gameState.cutJoker),
+                          pts: 0,
+                        };
+                      });
+                      playerGroups = applyRummyGroupPenalties(mapped, gameState.cutJoker, false, isRummy21);
+                    } else if (
+                      p.isMe &&
+                      myVisualGroups &&
+                      myVisualGroups.length > 0 &&
+                      myVisualGroups.some((g) => g.cards.length > 0)
+                    ) {
+                      const mapped = myVisualGroups.map((g) => ({
+                        type: g.groupType,
+                        cards: sortGroupCardsForDisplay(g.cards, g.groupType, gameState.cutJoker),
+                        pts: 0,
+                      }));
+                      playerGroups = applyRummyGroupPenalties(mapped, gameState.cutJoker, false, isRummy21);
+                    } else {
+                      playerGroups = autoGroupShowdownCards(
+                        p.hand,
+                        gameState.cutJoker,
+                        false,
+                        undefined,
+                        isRummy21
+                      );
+                    }
+
+                    const { pLoss, pRefund, netRs, totalCredit, isSettledWinner } = computePlayerSettlement(p);
+
+                    const rowNetText = isIntermediateDeal
+                      ? (isDeals
+                        ? (won ? 'Won Deal' : `-${p.score} ch`)
+                        : (p.isEliminated ? 'OUT' : won ? '0 pts' : `+${p.score} pts`))
+                      : isScheduledTournament
+                        ? (isDeals ? (won ? 'Won Table' : `-${p.score} ch`) : won ? '0 pts' : `+${p.score} pts`)
+                        : isFreePrivateRoom
+                          ? (isChampion || won ? 'Won' : 'Free')
+                          : netRs > 0
+                            ? `+₹${formatAmount(netRs)}`
+                            : netRs < 0
+                              ? `-₹${formatAmount(Math.abs(netRs))}`
+                              : pLoss > 0
+                                ? `-₹${formatAmount(pLoss)}`
+                                : '₹0';
+
+                    const isPositiveOutcome = isIntermediateDeal
+                      ? won
+                      : isScheduledTournament
+                        ? won
+                        : isFreePrivateRoom
+                          ? (isChampion || won)
+                          : netRs > 0;
+
+                    const isNegativeOutcome = isIntermediateDeal
+                      ? !won
+                      : isScheduledTournament
+                        ? !won
+                        : !isFreePrivateRoom && netRs < 0;
+
+                    const rowNetClass = isPositiveOutcome
+                      ? 'jw-won-value jw-won-value--win'
+                      : isNegativeOutcome
+                        ? 'jw-won-value jw-won-value--loss'
+                        : 'jw-won-value';
+
+                    return (
+                      <div
+                        key={p.playerId}
+                        className={[
+                          'jw-grid',
+                          'jw-row',
+                          isRowHighlighted ? 'jw-row--winner' : '',
+                          p.isMe && !isRowHighlighted ? 'jw-row--me' : '',
+                          p.isEliminated ? 'jw-row--eliminated' : '',
+                        ].filter(Boolean).join(' ')}
+                      >
+                        {/* Col 1: Player Avatar + ME Tag + Name */}
+                        <div className="jw-cell jw-cell-player">
+                          <div className="jw-avatar-card">
+                            {p.isMe && <span className="jw-me-tag">ME</span>}
+                            <div className="jw-avatar-media">
+                              {p.avatarPhoto ? (
+                                <img src={p.avatarPhoto} alt={p.name} />
+                              ) : (
+                                <span className="jw-avatar-fallback">{p.name.charAt(0).toUpperCase()}</span>
+                              )}
+                            </div>
+                            <span className="jw-avatar-name" title={p.name}>{p.name}</span>
+                          </div>
+                        </div>
+
+                        {/* Col 2: Result */}
+                        <div className="jw-cell jw-cell-result">
+                          {isChampion || won ? (
+                            <WinnerWreathBadge
+                              badgeRank={String(pRankIdx + 1)}
+                              label={isChampion && (isPool || isDeals) ? 'CHAMP' : 'WINS'}
+                            />
+                          ) : p.isEliminated ? (
+                            <span className="jw-status jw-status--danger">OUT</span>
+                          ) : p.status === 'DROPPED' ? (
+                            <span className="jw-status jw-status--dropped">DROPPED</span>
+                          ) : (
+                            <span className="jw-status jw-status--lost">LOST</span>
+                          )}
+                        </div>
+
+                        {/* Col 3: Meld Cards with Crisp Green/Amber/Red Underline Bars */}
+                        <div className="jw-cell jw-cell-cards">
+                          <div className={`result-row-cards-tray jw-cards-tray${isRummy21 ? ' jw-cards-tray--21' : ''}`}>
+                            {playerGroups && playerGroups.length > 0 ? (
+                              playerGroups.map((group, gIdx) => {
+                                const config = GROUP_CONFIG[group.type] ?? GROUP_CONFIG.INVALID;
+                                const barTone =
+                                  group.pts === 0
+                                    ? 'jw-meld-bar--valid'
+                                    : group.type !== 'INVALID'
+                                      ? 'jw-meld-bar--amber'
+                                      : 'jw-meld-bar--invalid';
+                                const groupTitle = `${config.label}${group.pts > 0 ? ` (${group.pts} pts)` : ''}`;
+                                return (
+                                  <div
+                                    key={gIdx}
+                                    className="result-card-group jw-card-group"
+                                    title={groupTitle}
+                                    aria-label={groupTitle}
+                                  >
+                                    <div className="result-group-fan jw-group-fan">
+                                      {group.cards.map((c, cIdx) => (
+                                        <div
+                                          key={c.instanceId || `${gIdx}-${cIdx}`}
+                                          className="result-card-slot jw-card-slot"
+                                          style={{ zIndex: cIdx + 1 }}
+                                        >
+                                          <CardView card={c} wildJoker={gameState.cutJoker} disableId />
+                                        </div>
+                                      ))}
+                                    </div>
+                                    <div className={`jw-meld-bar ${barTone}`} />
+                                  </div>
+                                );
+                              })
+                            ) : (
+                              <div className="result-cards-concealed">
+                                Cards concealed (Player dropped or sitting out)
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Col 4: Score */}
+                        <div className="jw-cell jw-cell-score">
+                          <span className={`jw-score-num${won ? ' jw-score-num--zero' : ''}`}>
+                            {won ? 0 : p.score}
+                          </span>
+                          {isPool && (
+                            <span className="jw-cell-sub">{p.cumulativeScore}/{threshold}</span>
+                          )}
+                          {isDeals && (
+                            <span className="jw-cell-sub">{p.chipBalance ?? 0} ch</span>
+                          )}
+                        </div>
+
+                        {/* Col 5: Won / Net */}
+                        <div className="jw-cell jw-cell-won">
+                          <span className={rowNetClass}>{rowNetText}</span>
+                          {isIntermediateDeal && isPool && !p.isEliminated && (
+                            <span className="jw-cell-sub">{p.cumulativeScore}/{threshold} pts</span>
+                          )}
+                          {!isIntermediateDeal && !isScheduledTournament && !isFreePrivateRoom && (isSettledWinner || splitPayouts?.[p.playerId] != null) && totalCredit > 0 && (
+                            <span className="jw-cell-sub jw-cell-sub--win">Credit ₹{formatAmount(totalCredit)}</span>
+                          )}
+                          {!isIntermediateDeal && !isScheduledTournament && !isFreePrivateRoom && pRefund !== undefined && pRefund > 0 && !isPool && !isDeals && (
+                            <span className="jw-cell-sub jw-cell-sub--win">Ref ₹{formatAmount(pRefund)}</span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </main>
+
+          {/* Footer Bar — Cut Joker left, Countdown & Action Buttons right */}
+          <footer className="jw-footer">
+            <div className="jw-footer-joker">
+              <span className="jw-joker-label">Joker</span>
+              <CutJokerJesterIcon />
+              {gameState.cutJoker && (
+                <div className="jw-joker-card-wrap result-row-cards-tray">
+                  <CardView card={gameState.cutJoker} wildJoker={gameState.cutJoker} disableId />
+                </div>
+              )}
+              {!isIntermediateDeal && !isScheduledTournament && !isFreePrivateRoom && (
+                <span className="jw-pot-meta">
+                  Pot ₹{formatAmount(Number(displayGrossPot))} · Fee ₹{formatAmount(Number(displayRake))}
+                </span>
+              )}
             </div>
-          </section>
-        </main>
 
-        {/* Bottom Actions Bar */}
-        <footer className="res-actions-bar">
-          <button
-            type="button"
-            className="res-btn-leave"
-            disabled={returningToRoom}
-            onClick={isPrivateRoom && !isIntermediateDeal ? handleLeavePrivateRoom : handleLeave}
-          >
-            <LogOut size={15} />
-            {isPrivateRoom && !isIntermediateDeal ? 'Leave Room' : 'Leave Table'}
-          </button>
+            <div className="jw-footer-actions">
+              {isIntermediateDeal && (
+                <span className="jw-countdown-msg">
+                  <RotateCcw size={13} className="his-spin" />
+                  {split?.requestedBy
+                    ? `Split decision in ${dealCountdown}s`
+                    : `Next deal starts in ${dealCountdown}s`}
+                </span>
+              )}
 
-          {isPool && gameState?.canRejoin && (
-            <button
-              type="button"
-              id="btn-bottom-rejoin"
-              className="res-btn-rejoin"
-              onClick={() => {
-                soundEngine.play('click');
-                socketClient.rejoinTable();
-              }}
-            >
-              <Sparkles size={15} />
-              Re-Join Table (₹{rejoinFee})
-            </button>
-          )}
+              {isPool && gameState?.canRejoin && (
+                <button
+                  type="button"
+                  id="btn-bottom-rejoin"
+                  className="jw-btn jw-btn--solid-green"
+                  onClick={() => {
+                    soundEngine.play('click');
+                    socketClient.rejoinTable();
+                  }}
+                >
+                  <Sparkles size={14} />
+                  Re-Join (₹{rejoinFee})
+                </button>
+              )}
 
-          {(isPool || isDeals) && onOpenScoreboard && (
-            <button
-              type="button"
-              className="res-btn-secondary"
-              onClick={() => {
-                soundEngine.play('click');
-                onOpenScoreboard();
-              }}
-            >
-              <Layers size={15} />
-              View Full Scoreboard
-            </button>
-          )}
+              {(isPool || isDeals) && onOpenScoreboard && (
+                <button
+                  type="button"
+                  className="jw-btn jw-btn--outline"
+                  onClick={() => {
+                    soundEngine.play('click');
+                    onOpenScoreboard();
+                  }}
+                >
+                  <Layers size={14} />
+                  Scoreboard
+                </button>
+              )}
 
-          {isIntermediateDeal ? (
-            <div className="res-btn-waiting">
-              <RotateCcw size={15} className="his-spin" />
-              Next Deal Starting ({dealCountdown}s)
+              {!isIntermediateDeal && isPrivateRoom ? (
+                <button
+                  type="button"
+                  className="jw-btn jw-btn--solid-green"
+                  disabled={returningToRoom}
+                  onClick={handleReturnToRoomLobby}
+                >
+                  {returningToRoom ? 'Returning…' : 'Back to Room'}
+                </button>
+              ) : !isIntermediateDeal && !isScheduledTournament ? (
+                <button
+                  type="button"
+                  className="jw-btn jw-btn--solid-green"
+                  onClick={handleRematch}
+                >
+                  Play Again
+                </button>
+              ) : isScheduledTournament ? (
+                <button
+                  type="button"
+                  className="jw-btn jw-btn--outline"
+                  onClick={handleLeave}
+                >
+                  <LogOut size={14} />
+                  Leave Table
+                </button>
+              ) : null}
             </div>
-          ) : isPrivateRoom ? (
-            <button
-              type="button"
-              className="stake-play-btn res-btn-primary"
-              disabled={returningToRoom}
-              onClick={handleReturnToRoomLobby}
-            >
-              <RotateCcw size={16} />
-              {returningToRoom ? 'Returning to Room…' : 'Back to Room Lobby'}
-            </button>
-          ) : !isScheduledTournament ? (
-            <button
-              type="button"
-              className="stake-play-btn res-btn-primary"
-              onClick={handleRematch}
-            >
-              <RotateCcw size={16} />
-              Rematch Same Stake
-            </button>
-          ) : null}
-        </footer>
+          </footer>
+        </div>
       </div>
     </div>
   );

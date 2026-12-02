@@ -160,6 +160,8 @@ describe('detectTurnCardTransition', () => {
       activePlayerId: 'P1',
       isMyTurn: true,
       turnPhase: 'AWAITING_DISCARD',
+      hand: [openTop],
+      drawnCardInstanceId: 'C_OPEN_1',
       topDiscard: prevOpen,
       discardHistory: [prevOpen],
       closedDeckRemaining: 40,
@@ -170,7 +172,12 @@ describe('detectTurnCardTransition', () => {
     expect(move?.kind).toBe('DRAW_OPEN');
     expect(move?.isSelf).toBe(true);
     expect(move?.fromSelectors).toEqual(['#pile-discard']);
-    expect(move?.toSelectors).toEqual(['#seat-self']);
+    expect(move?.toSelectors).toEqual([
+      '#card-C_OPEN_1',
+      '.player-hand-tray .hand-group:last-of-type .hand-card-slot:last-child',
+      '#btn-hand-new-group',
+      '#seat-self',
+    ]);
     expect(move?.faceUpCard?.instanceId).toBe('C_OPEN_1');
   });
 

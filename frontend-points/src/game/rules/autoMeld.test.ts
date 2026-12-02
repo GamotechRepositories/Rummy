@@ -363,4 +363,148 @@ describe('autoMeld solver and draw auto-sequence', () => {
     expect(useGameStore.getState().groups).toHaveLength(1);
     expect(useGameStore.getState().groups[0].cards).toHaveLength(13);
   });
+
+  it('sorts cards ascending inside a group on move/Add when Auto Sort is enabled', () => {
+    const c8 = mk('CLUBS', 'EIGHT', { id: 'c_8c' });
+    const c10 = mk('CLUBS', 'TEN', { id: 'c_10c' });
+    const cQ = mk('CLUBS', 'QUEEN', { id: 'c_qc' });
+    const c7 = mk('CLUBS', 'SEVEN', { id: 'c_7c' });
+
+    useGameStore.setState({
+      tableId: 'TBL_MOVE_SORT',
+      gameState: {
+        tableId: 'TBL_MOVE_SORT',
+        gameId: 'G_MOVE_SORT',
+        viewerPlayerId: 'P1',
+        gameStatus: 'IN_PROGRESS',
+        sequence: 1,
+        hand: [c8, c10, cQ, c7],
+        opponents: [],
+        topDiscard: null,
+        cutJoker: null,
+        closedDeckRemaining: 40,
+        activePlayerId: 'P1',
+        turnPhase: 'DISCARD',
+        turnDeadline: null,
+        isMyTurn: true,
+      },
+      groups: [
+        {
+          id: 'grp_clubs',
+          cards: [c8, c10, cQ],
+          groupType: 'INVALID',
+          deadwoodPoints: 28,
+        },
+        {
+          id: 'grp_drawn',
+          cards: [c7],
+          groupType: 'INVALID',
+          deadwoodPoints: 7,
+        },
+      ],
+      selectedCardIds: ['c_7c'],
+      autoSequenceEnabled: true,
+    });
+
+    // Adding 7♣ into [8♣, 10♣, Q♣] arranges it ascending: [7♣, 8♣, 10♣, Q♣]
+    useGameStore.getState().moveCardsToGroup(['c_7c'], 'grp_clubs');
+    const clubRanks = useGameStore
+      .getState()
+      .groups.find((g) => g.id === 'grp_clubs')!
+      .cards.map((c) => c.rank);
+    expect(clubRanks).toEqual(['SEVEN', 'EIGHT', 'TEN', 'QUEEN']);
+
+    // When Auto Sort is unticked, manual move appends without auto-sorting
+    useGameStore.setState({
+      autoSequenceEnabled: false,
+      groups: [
+        {
+          id: 'grp_clubs_manual',
+          cards: [c8, c10, cQ],
+          groupType: 'INVALID',
+          deadwoodPoints: 28,
+        },
+        {
+          id: 'grp_drawn_manual',
+          cards: [c7],
+          groupType: 'INVALID',
+          deadwoodPoints: 7,
+        },
+      ],
+    });
+    useGameStore.getState().moveCardsToGroup(['c_7c'], 'grp_clubs_manual');
+    const manualRanks = useGameStore
+      .getState()
+      .groups.find((g) => g.id === 'grp_clubs_manual')!
+      .cards.map((c) => c.rank);
+    expect(manualRanks).toEqual(['EIGHT', 'TEN', 'QUEEN', 'SEVEN']);
+  });
+
+  it('stages a drawn card in the right-side group first before releasing to auto-arranged groups', () => {
+    const sA = mk('SPADES', 'ACE', { id: 's_a' });
+    const s2 = mk('SPADES', 'TWO', { id: 's_2' });
+    const c6 = mk('CLUBS', 'SIX', { id: 'c_6' });
+    const c9 = mk('CLUBS', 'NINE', { id: 'c_9' });
+    const drawnS3 = mk('SPADES', 'THREE', { id: 'drawn_s3' });
+
+    const preDrawView: PlayerGameView = {
+      tableId: 'TBL_STAGE_1',
+      gameId: 'G_STAGE_1',
+      viewerPlayerId: 'P1',
+      gameStatus: 'IN_PROGRESS',
+      sequence: 5,
+      hand: [sA, s2, c6, c9],
+      opponents: [],
+      topDiscard: null,
+      cutJoker: null,
+      closedDeckRemaining: 30,
+      activePlayerId: 'P1',
+      turnPhase: 'AWAITING_DRAW',
+      turnDeadline: null,
+      isMyTurn: true,
+    };
+
+    useGameStore.setState({
+      tableId: 'TBL_STAGE_1',
+      playerId: 'P1',
+      gameState: preDrawView,
+      groups: [
+        { id: 'grp_left', cards: [sA, s2], groupType: 'INVALID', deadwoodPoints: 12 },
+        { id: 'grp_right', cards: [c6, c9], groupType: 'INVALID', deadwoodPoints: 15 },
+      ],
+      selectedCardIds: [],
+      autoSequenceEnabled: true,
+      drawStage: null,
+      dealInProgress: false,
+    });
+
+    useGameStore.getState().updateGameState({
+      ...preDrawView,
+      sequence: 6,
+      turnPhase: 'AWAITING_DISCARD',
+      hand: [sA, s2, c6, c9, drawnS3],
+      drawnCardInstanceId: 'drawn_s3',
+    });
+
+    const stateAfterDraw = useGameStore.getState();
+    // Target store.groups synchronously merges drawn 3♠ into [A♠, 2♠, 3♠] Pure Sequence
+    expect(stateAfterDraw.groups[0].groupType).toBe('PURE_SEQUENCE');
+    expect(stateAfterDraw.groups[0].cards.map((c) => c.instanceId)).toEqual(['s_a', 's_2', 'drawn_s3']);
+
+    // Visual drawStage initially shows FLYING -> card placed at the right-most slot of right-side group
+    expect(stateAfterDraw.drawStage?.cardId).toBe('drawn_s3');
+    expect(stateAfterDraw.drawStage?.phase).toBe('FLYING');
+    const staged = stateAfterDraw.drawStage?.stagedGroups ?? [];
+    expect(staged).toHaveLength(2);
+    expect(staged[1].id).toBe('grp_right');
+    expect(staged[1].cards.map((c) => c.instanceId)).toEqual(['c_6', 'c_9', 'drawn_s3']);
+
+    // Landed on right side -> RIGHT_HOLD
+    useGameStore.getState().advanceDrawStageToHold('drawn_s3');
+    expect(useGameStore.getState().drawStage?.phase).toBe('RIGHT_HOLD');
+
+    // Finish -> FLIP transitions cleanly into final sorted groups
+    useGameStore.getState().clearDrawStage('drawn_s3');
+    expect(useGameStore.getState().drawStage).toBeNull();
+  });
 });

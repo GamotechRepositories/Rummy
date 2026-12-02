@@ -5,6 +5,7 @@ import type { GroupValidationType } from '../types/game';
 import { Plus } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
 import { socketClient } from '../websocket/GameSocketClient';
+import { getTableRotationDegrees, TURN_FLIGHT_MS } from '../utils/dealAnimationGeometry';
 
 const GROUP_LABELS: Record<GroupValidationType, { title: string; color: string }> = {
   PURE_SEQUENCE: { title: 'Pure', color: '#6ee7b7' },
@@ -46,6 +47,9 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
     toggleSelectCard,
     moveCardsToGroup,
     dealInProgress,
+    drawStage,
+    advanceDrawStageToHold,
+    clearDrawStage,
   } = useGameStore();
 
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
@@ -53,6 +57,10 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
   const trayRef = useRef<HTMLDivElement>(null);
   const ghostRef = useRef<HTMLDivElement | null>(null);
   const suppressClickRef = useRef(false);
+  const pendingFlipRef = useRef<{
+    rects: Map<string, { left: number; top: number }>;
+    drawnCardId: string;
+  } | null>(null);
   const pointerDragRef = useRef<{
     pointerId: number;
     cardId: string;
@@ -63,6 +71,8 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
   } | null>(null);
 
   const wildJoker = gameState?.cutJoker ?? null;
+  const isDealing = arrivingCount !== undefined;
+  const displayedGroups = drawStage && !isDealing ? drawStage.stagedGroups : groups;
 
   // One row of fans on every screen: shrink cards so groups and New group stay visible
   useLayoutEffect(() => {
@@ -75,8 +85,8 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
       const trayW = tray.clientWidth;
       if (trayW < 40) return;
 
-      const counts = groups.map((g) => g.cards.length);
-      const groupCount = Math.max(1, groups.length);
+      const counts = displayedGroups.map((g) => g.cards.length);
+      const groupCount = Math.max(1, displayedGroups.length);
       const units = counts.map((n) => 1 + Math.max(0, n - 1) * SHOW_RATIO);
       const unitSum = units.reduce((sum, n) => sum + n, 0) || 1;
 
@@ -102,7 +112,104 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
     const stage = tray.closest('.casino-table-stage');
     if (stage) ro.observe(stage);
     return () => ro.disconnect();
-  }, [groups]);
+  }, [displayedGroups]);
+
+  const drawCardId = drawStage?.cardId ?? null;
+  const drawPhase = drawStage?.phase ?? null;
+
+  // 2-step Junglee-style draw reveal: hold briefly in right-side group, then snapshot & FLIP into target group
+  useEffect(() => {
+    if (!drawCardId || !drawPhase || isDealing) return;
+
+    if (drawPhase === 'FLYING') {
+      const revealMs = Math.max(0, TURN_FLIGHT_MS - 35);
+      const timer = window.setTimeout(() => {
+        advanceDrawStageToHold(drawCardId);
+      }, revealMs);
+      return () => window.clearTimeout(timer);
+    }
+
+    if (drawPhase === 'RIGHT_HOLD') {
+      const holdMs = 380;
+      const timer = window.setTimeout(() => {
+        const tray = trayRef.current;
+        if (tray) {
+          const rectMap = new Map<string, { left: number; top: number }>();
+          tray.querySelectorAll<HTMLElement>('[data-card-id]').forEach((slot) => {
+            const cid = slot.dataset.cardId;
+            if (!cid) return;
+            const r = slot.getBoundingClientRect();
+            rectMap.set(cid, { left: r.left, top: r.top });
+          });
+          pendingFlipRef.current = { rects: rectMap, drawnCardId: drawCardId };
+        }
+        clearDrawStage(drawCardId);
+      }, holdMs);
+      return () => window.clearTimeout(timer);
+    }
+  }, [drawCardId, drawPhase, isDealing, advanceDrawStageToHold, clearDrawStage]);
+
+  // Glide cards via FLIP (including rotated simulated-landscape tables) when draw rearranges into target meld
+  useLayoutEffect(() => {
+    const pending = pendingFlipRef.current;
+    const tray = trayRef.current;
+    if (!pending || !tray) return;
+    pendingFlipRef.current = null;
+
+    const rotDeg = getTableRotationDegrees();
+    const rad = (rotDeg * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+
+    let drawnMovedFar = false;
+    tray.querySelectorAll<HTMLElement>('[data-card-id]').forEach((slot) => {
+      const cid = slot.dataset.cardId;
+      if (!cid) return;
+      const oldRect = pending.rects.get(cid);
+      if (!oldRect) return;
+      const newRect = slot.getBoundingClientRect();
+      const screenDx = oldRect.left - newRect.left;
+      const screenDy = oldRect.top - newRect.top;
+      if (Math.abs(screenDx) < 2 && Math.abs(screenDy) < 2) return;
+
+      const dx = rotDeg === 0 ? screenDx : screenDx * cos + screenDy * sin;
+      const dy = rotDeg === 0 ? screenDy : -screenDx * sin + screenDy * cos;
+      const isDrawn = cid === pending.drawnCardId;
+
+      if (isDrawn && Math.hypot(dx, dy) >= 18) {
+        drawnMovedFar = true;
+      }
+
+      if (typeof slot.animate !== 'function') return;
+
+      if (isDrawn) {
+        slot.classList.add('hand-card-slot--flipping');
+        const anim = slot.animate(
+          [
+            { transform: `translate(${dx}px, ${dy}px) scale(1)` },
+            { transform: `translate(${dx * 0.45}px, ${dy * 0.45 - 16}px) scale(1.07)`, offset: 0.48 },
+            { transform: 'translate(0px, 0px) scale(1)' },
+          ],
+          { duration: 440, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+        );
+        const cleanup = () => slot.classList.remove('hand-card-slot--flipping');
+        anim.onfinish = cleanup;
+        anim.oncancel = cleanup;
+      } else {
+        slot.animate(
+          [
+            { transform: `translate(${dx}px, ${dy}px)` },
+            { transform: 'translate(0px, 0px)' },
+          ],
+          { duration: 360, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+        );
+      }
+    });
+
+    if (drawnMovedFar) {
+      soundEngine.play('group');
+    }
+  }, [displayedGroups]);
 
   const resolveDragIds = (cardId: string): string[] => {
     const selected = useGameStore.getState().selectedCardIds;
@@ -343,14 +450,13 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
     commitMove(ids, targetGroupId);
   };
 
-  const isDealing = arrivingCount !== undefined;
   const arrivedCardIds = useMemo(() => {
     if (arrivingCount === undefined) return null;
     const count = Math.max(0, arrivingCount);
     return new Set((gameState?.hand ?? []).slice(0, count).map((c) => c.instanceId));
   }, [arrivingCount, gameState?.hand]);
 
-  const totalCards = groups.reduce((n, g) => n + g.cards.length, 0);
+  const totalCards = displayedGroups.reduce((n, g) => n + g.cards.length, 0);
   const lastKnownHand = useGameStore((state) => state.lastKnownHand);
   const viewerDropped =
     gameState?.viewerStatus === 'DROPPED' && (gameState.gameStatus === 'IN_PROGRESS' || gameState.gameStatus === 'SHOWDOWN');
@@ -381,7 +487,7 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
           <div className="player-hand-empty">Your cards will appear here after the deal.</div>
         )}
 
-        {groups.map((group, groupIdx) => {
+        {displayedGroups.map((group, groupIdx) => {
           const label = GROUP_LABELS[group.groupType] ?? GROUP_LABELS.INVALID;
           const isOver = dropTargetId === group.id;
 
@@ -468,14 +574,23 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
                     }}
                   />
                 )}
-                {visibleCards.map((card, idx) => (
-                  <div
-                    key={card.instanceId}
-                    className={`hand-card-slot${isDealing ? ' deal-arrive-card' : ''}`}
-                    style={{ marginLeft: idx === 0 ? 0 : 'var(--card-overlap)' }}
-                    onPointerDown={(e) => handleCardPointerDown(e, card.instanceId)}
-                    onPointerUp={(e) => handleCardPointerUp(e, card.instanceId)}
-                  >
+                {visibleCards.map((card, idx) => {
+                  const isFlyingDrawn = drawStage?.phase === 'FLYING' && drawStage.cardId === card.instanceId;
+                  const isJustLanded = drawStage?.phase === 'RIGHT_HOLD' && drawStage.cardId === card.instanceId;
+                  return (
+                    <div
+                      key={card.instanceId}
+                      data-card-id={card.instanceId}
+                      className={[
+                        'hand-card-slot',
+                        isDealing ? 'deal-arrive-card' : '',
+                        isFlyingDrawn ? 'hand-card-slot--hidden-flight' : '',
+                        isJustLanded ? 'hand-card-slot--just-landed' : '',
+                      ].filter(Boolean).join(' ')}
+                      style={{ marginLeft: idx === 0 ? 0 : 'var(--card-overlap)' }}
+                      onPointerDown={(e) => handleCardPointerDown(e, card.instanceId)}
+                      onPointerUp={(e) => handleCardPointerUp(e, card.instanceId)}
+                    >
                     <CardView
                       card={card}
                       wildJoker={wildJoker}
@@ -507,8 +622,9 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
                         socketClient.discard(card.instanceId);
                       }}
                     />
-                  </div>
-                ))}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           );
