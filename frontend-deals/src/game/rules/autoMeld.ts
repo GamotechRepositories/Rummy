@@ -709,14 +709,14 @@ export function buildSmartSortedGroups(
         result.push(buildGroupFromCards(`grp_sort_${key}_${stamp}`, bCards, wildJoker));
       }
     } else {
-      // Keep remaining spare jokers separate from deadwood so they don't get discarded by accident
+      // Keep remaining spare jokers ahead of deadwood so newly drawn cards accumulate on the far right
       const spareJokers = leftovers.filter((c) => isJoker(c, wildJoker));
       const deadwoodNaturals = leftovers.filter((c) => !isJoker(c, wildJoker));
-      if (deadwoodNaturals.length > 0) {
-        result.push(buildGroupFromCards(`grp_deadwood_${stamp}`, deadwoodNaturals, wildJoker));
-      }
       if (spareJokers.length > 0) {
         result.push(buildGroupFromCards(`grp_jokers_${stamp}`, spareJokers, wildJoker));
+      }
+      if (deadwoodNaturals.length > 0) {
+        result.push(buildGroupFromCards(`grp_deadwood_${stamp}`, deadwoodNaturals, wildJoker));
       }
     }
   }
@@ -840,15 +840,31 @@ export function autoMergeDrawnCards(
       }
     }
 
-    // 4. Drawn card didn't complete any sequence/set -> keep visible in its own slot
+    // 4. Drawn card didn't complete any sequence/set -> keep inside the single rightmost loose group
     if (!handled) {
-      working.push(
-        buildGroupFromCards(
-          `grp_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-          [drawn],
+      let targetInvalidIdx = -1;
+      for (let i = working.length - 1; i >= 0; i--) {
+        if (working[i].groupType === 'INVALID' && !working[i].id.startsWith('grp_jokers_')) {
+          targetInvalidIdx = i;
+          break;
+        }
+      }
+      if (targetInvalidIdx !== -1) {
+        const target = working[targetInvalidIdx];
+        working[targetInvalidIdx] = buildGroupFromCards(
+          target.id,
+          [...target.cards, drawn],
           wildJoker,
-        ),
-      );
+        );
+      } else {
+        working.push(
+          buildGroupFromCards(
+            `grp_draw_pool_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+            [drawn],
+            wildJoker,
+          ),
+        );
+      }
     }
   }
 

@@ -136,13 +136,19 @@ function buildStagedRightGroups(
   existingGroups: VisualCardGroup[],
   drawnCard: CardInstance,
   wildJoker: CardInstance | null,
+  autoSequenceEnabled: boolean,
 ): VisualCardGroup[] {
   const cloned = existingGroups.map((g) => ({
     ...g,
     cards: [...g.cards],
   }));
   const lastIdx = cloned.length - 1;
-  if (lastIdx >= 0 && cloned[lastIdx].groupType === 'INVALID' && cloned[lastIdx].cards.length < 8) {
+  const canReuseRightGroup =
+    lastIdx >= 0 &&
+    cloned[lastIdx].groupType === 'INVALID' &&
+    !cloned[lastIdx].id.startsWith('grp_jokers_') &&
+    (autoSequenceEnabled || cloned[lastIdx].id.startsWith('grp_draw_pool_'));
+  if (canReuseRightGroup) {
     const last = cloned[lastIdx];
     cloned[lastIdx] = buildVisualGroup(last.id, [...last.cards, drawnCard], wildJoker, false);
     return cloned;
@@ -199,12 +205,29 @@ function organizeHandIntoGroups(
     if (autoSequenceEnabled && newGroups.length > 0) {
       return autoMergeDrawnCards(newGroups, unassigned, wildJoker, rulesetId);
     }
-    newGroups.push({
-      id: 'grp_' + Date.now() + '_' + Math.random().toString(36).substring(2, 5),
-      cards: unassigned,
-      groupType: evaluateCardGroup(unassigned, wildJoker),
-      deadwoodPoints: unassigned.reduce((acc, c) => acc + getCardScore(c, wildJoker), 0),
-    });
+    const lastIdx = newGroups.length - 1;
+    if (
+      lastIdx >= 0 &&
+      newGroups[lastIdx].groupType === 'INVALID' &&
+      newGroups[lastIdx].id.startsWith('grp_draw_pool_')
+    ) {
+      const last = newGroups[lastIdx];
+      newGroups[lastIdx] = buildVisualGroup(
+        last.id,
+        [...last.cards, ...unassigned],
+        wildJoker,
+        false,
+      );
+    } else {
+      newGroups.push(
+        buildVisualGroup(
+          `grp_draw_pool_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+          unassigned,
+          wildJoker,
+          false,
+        ),
+      );
+    }
   }
 
   return newGroups.length > 0
@@ -552,7 +575,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         nextDrawStage = {
           cardId: newlyAdded.instanceId,
           phase: 'FLYING',
-          stagedGroups: buildStagedRightGroups(effectiveExistingGroups, newlyAdded, cutJoker),
+          stagedGroups: buildStagedRightGroups(
+            effectiveExistingGroups,
+            newlyAdded,
+            cutJoker,
+            get().autoSequenceEnabled,
+          ),
         };
       }
     }

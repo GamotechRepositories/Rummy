@@ -507,4 +507,119 @@ describe('autoMeld solver and draw auto-sequence', () => {
     useGameStore.getState().clearDrawStage('drawn_s3');
     expect(useGameStore.getState().drawStage).toBeNull();
   });
+
+  it('keeps unmatched drawn cards in one right-side group across rounds and pulls melds out as they complete', () => {
+    const pure1: VisualCardGroup = {
+      id: 'grp_p1',
+      cards: [
+        mk('HEARTS', 'ACE', { id: 'p1_a' }),
+        mk('HEARTS', 'TWO', { id: 'p1_2' }),
+        mk('HEARTS', 'THREE', { id: 'p1_3' }),
+      ],
+      groupType: 'PURE_SEQUENCE',
+      deadwoodPoints: 0,
+    };
+    const pure2: VisualCardGroup = {
+      id: 'grp_p2',
+      cards: [
+        mk('CLUBS', 'SEVEN', { id: 'p2_7' }),
+        mk('CLUBS', 'EIGHT', { id: 'p2_8' }),
+        mk('CLUBS', 'NINE', { id: 'p2_9' }),
+      ],
+      groupType: 'PURE_SEQUENCE',
+      deadwoodPoints: 0,
+    };
+    const looseRight: VisualCardGroup = {
+      id: 'grp_loose_right',
+      cards: [mk('DIAMONDS', 'TEN', { id: 'd_10' }), mk('DIAMONDS', 'KING', { id: 'd_k' })],
+      groupType: 'INVALID',
+      deadwoodPoints: 20,
+    };
+
+    const fiveC = mk('CLUBS', 'FIVE', { id: 'd_5c' });
+    const fiveS = mk('SPADES', 'FIVE', { id: 'd_5s' });
+    const fiveH = mk('HEARTS', 'FIVE', { id: 'd_5h' });
+
+    // Round 1 draw: 5♣ does not form a meld -> added into existing rightmost loose group
+    const afterRound1 = autoMergeDrawnCards([pure1, pure2, looseRight], [fiveC], null);
+    expect(afterRound1).toHaveLength(3);
+    expect(afterRound1[2].id).toBe('grp_loose_right');
+    expect(afterRound1[2].cards.map((c) => c.instanceId)).toEqual(['d_5c', 'd_10', 'd_k']);
+
+    // Round 2 draw: 5♠ still does not form a 3-card meld -> added into that same rightmost group (no extra group created)
+    const afterRound2 = autoMergeDrawnCards(afterRound1, [fiveS], null);
+    expect(afterRound2).toHaveLength(3);
+    expect(afterRound2[2].id).toBe('grp_loose_right');
+    expect(afterRound2[2].cards.map((c) => c.instanceId)).toEqual(['d_5s', 'd_5c', 'd_10', 'd_k']);
+
+    // Round 3 draw: 5♥ completes 5♠ 5♥ 5♣ Set -> cards are pulled out of the right pool into a Set on the left
+    const afterRound3 = autoMergeDrawnCards(afterRound2, [fiveH], null);
+    expect(afterRound3).toHaveLength(4);
+    expect(afterRound3.slice(0, 3).map((g) => g.groupType)).toEqual([
+      'PURE_SEQUENCE',
+      'PURE_SEQUENCE',
+      'SET',
+    ]);
+    expect(afterRound3[2].cards.map((c) => c.instanceId)).toEqual(['d_5s', 'd_5h', 'd_5c']);
+    expect(afterRound3[3].id).toBe('grp_loose_right');
+    expect(afterRound3[3].cards.map((c) => c.instanceId)).toEqual(['d_10', 'd_k']);
+  });
+
+  it('collects multiple loose draws in a single right pool when Auto Sort is off', () => {
+    const sA = mk('SPADES', 'ACE', { id: 'm_sa' });
+    const sK = mk('SPADES', 'KING', { id: 'm_sk' });
+    const c4 = mk('CLUBS', 'FOUR', { id: 'm_c4' });
+    const d9 = mk('DIAMONDS', 'NINE', { id: 'm_d9' });
+    const dQ = mk('DIAMONDS', 'QUEEN', { id: 'm_dq' });
+
+    const baseView: PlayerGameView = {
+      tableId: 'TBL_MANUAL_POOL',
+      gameId: 'G_MANUAL_POOL',
+      viewerPlayerId: 'P1',
+      gameStatus: 'IN_PROGRESS',
+      sequence: 1,
+      hand: [sA, sK, c4],
+      opponents: [],
+      topDiscard: null,
+      cutJoker: null,
+      closedDeckRemaining: 30,
+      activePlayerId: 'P1',
+      turnPhase: 'AWAITING_DRAW',
+      turnDeadline: null,
+      isMyTurn: true,
+    };
+
+    useGameStore.setState({
+      tableId: 'TBL_MANUAL_POOL',
+      playerId: 'P1',
+      gameState: baseView,
+      groups: [
+        { id: 'grp_manual_main', cards: [sA, sK, c4], groupType: 'INVALID', deadwoodPoints: 24 },
+      ],
+      selectedCardIds: [],
+      autoSequenceEnabled: false,
+      drawStage: null,
+      dealInProgress: false,
+    });
+
+    // Draw 1: creates 1 right-side pool group
+    useGameStore.getState().updateGameState({
+      ...baseView,
+      sequence: 2,
+      turnPhase: 'DISCARD',
+      hand: [sA, sK, c4, d9],
+    });
+    expect(useGameStore.getState().groups).toHaveLength(2);
+    expect(useGameStore.getState().groups[1].cards.map((c) => c.instanceId)).toEqual(['m_d9']);
+
+    // Draw 2: reuses that exact same right-side pool group instead of creating another 1-card group
+    useGameStore.getState().updateGameState({
+      ...baseView,
+      sequence: 3,
+      turnPhase: 'DISCARD',
+      hand: [sA, sK, c4, d9, dQ],
+    });
+    expect(useGameStore.getState().groups).toHaveLength(2);
+    expect(useGameStore.getState().groups[1].cards.map((c) => c.instanceId)).toEqual(['m_d9', 'm_dq']);
+  });
 });
