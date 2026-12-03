@@ -99,6 +99,7 @@ public class SettlementService {
     @Autowired(required = false)
     public void setEscrows(StakeEscrowService escrows) {
         this.escrows = escrows;
+        this.wallet.setEscrowIdsLookup(escrows != null ? escrows::escrowIdsByPlayer : null);
     }
 
     /** Queues the payout of a finished match. Returns immediately (unless inline). */

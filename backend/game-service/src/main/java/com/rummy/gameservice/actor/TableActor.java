@@ -615,6 +615,15 @@ public final class TableActor {
                             entry.getValue().recordOpponentPick(drawnEvent.playerId(), pickedCard);
                         }
                     }
+                } else if (drawnEvent.source() == DrawSource.CLOSED_DECK
+                        && state.isTopDiscardPickable()
+                        && state.topDiscard() != null) {
+                    Card ignoredCard = state.topDiscard().getCard();
+                    for (Map.Entry<String, BotPlayerAgent> entry : botAgents.entrySet()) {
+                        if (!entry.getKey().equals(drawnEvent.playerId())) {
+                            entry.getValue().recordOpponentPass(drawnEvent.playerId(), ignoredCard);
+                        }
+                    }
                 }
             }
             if (event instanceof com.rummy.engine.event.CardDiscardedEvent discardedEvent && discardedEvent.discardedCard() != null) {

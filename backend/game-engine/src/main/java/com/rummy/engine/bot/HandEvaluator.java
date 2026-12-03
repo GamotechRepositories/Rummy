@@ -108,6 +108,24 @@ public final class HandEvaluator {
             }
         }
 
+        if (rules != null && !HandSolver.fits(hand) && rules.getRequiredPureSequences() >= 3) {
+            TwentyOneCardBotSolver solver21 = new TwentyOneCardBotSolver(hand, cutJoker);
+            if (solver21.pureCandidateCount() < rules.getRequiredPureSequences()) {
+                return Optional.empty();
+            }
+            for (int i = 0; i < hand.size(); i++) {
+                CardInstance finishCandidate = hand.get(i);
+                if (finishCandidate.getInstanceId().equals(forbiddenFinishId)) {
+                    continue;
+                }
+                Optional<List<CardGroup>> groups21 = solver21.findDeclaration(solver21.without(i), rules);
+                if (groups21.isPresent()) {
+                    return Optional.of(new EvaluationResult(true, finishCandidate, groups21.get(), Collections.emptyList(), 0));
+                }
+            }
+            return Optional.empty();
+        }
+
         // Try each card as the finish card
         for (int i = 0; i < hand.size(); i++) {
             CardInstance finishCandidate = hand.get(i);
@@ -326,22 +344,53 @@ public final class HandEvaluator {
             }
         }
 
-        // Sets
+        // Tunnelas (3 identical cards or 3 printed jokers)
+        Map<String, List<CardInstance>> identicalBuckets = new LinkedHashMap<>();
+        for (CardInstance c : cards) {
+            String key = c.isPrintedJoker() ? "PJ" : (c.getCard().suit().name() + ":" + c.getCard().rank().name());
+            identicalBuckets.computeIfAbsent(key, k -> new ArrayList<>()).add(c);
+        }
+        for (List<CardInstance> bucket : identicalBuckets.values()) {
+            if (bucket.size() >= 3) {
+                CardGroup tunnela = CardGroup.of(bucket.get(0), bucket.get(1), bucket.get(2));
+                if (TwentyOneCardRummyRules.isTunnela(tunnela)) {
+                    meldSet.add(tunnela);
+                }
+            }
+        }
+
+        // Sets (distinct suits of same rank, plus joker-assisted sets)
         for (List<CardInstance> rankCards : byRank.values()) {
             if (rankCards.isEmpty()) continue;
-            List<CardInstance> pool = ctx.pool;
-            pool.clear();
-            pool.addAll(rankCards);
-            int m = pool.size();
+            Map<com.rummy.engine.model.Suit, CardInstance> uniqueBySuit = new EnumMap<>(com.rummy.engine.model.Suit.class);
+            for (CardInstance rc : rankCards) {
+                if (!rc.isPrintedJoker() && !rc.getCard().isWildJoker(cutJoker)) {
+                    uniqueBySuit.putIfAbsent(rc.getCard().suit(), rc);
+                }
+            }
+            List<CardInstance> distinct = new ArrayList<>(uniqueBySuit.values());
+            int m = distinct.size();
             for (int i = 0; i < m; i++) {
                 for (int j = i + 1; j < m; j++) {
+                    if (!jokers.isEmpty()) {
+                        CardGroup jSet = CardGroup.of(distinct.get(i), distinct.get(j), jokers.get(0));
+                        if (classifyCandidateGroup(jSet, cutJoker) == GroupType.SET) {
+                            meldSet.add(jSet);
+                        }
+                    }
                     for (int k = j + 1; k < m; k++) {
-                        CardGroup group = CardGroup.of(pool.get(i), pool.get(j), pool.get(k));
+                        CardGroup group = CardGroup.of(distinct.get(i), distinct.get(j), distinct.get(k));
                         if (classifyCandidateGroup(group, cutJoker) == GroupType.SET) {
                             meldSet.add(group);
                         }
+                        if (!jokers.isEmpty()) {
+                            CardGroup group4J = CardGroup.of(distinct.get(i), distinct.get(j), distinct.get(k), jokers.get(0));
+                            if (classifyCandidateGroup(group4J, cutJoker) == GroupType.SET) {
+                                meldSet.add(group4J);
+                            }
+                        }
                         for (int p = k + 1; p < m; p++) {
-                            CardGroup group4 = CardGroup.of(pool.get(i), pool.get(j), pool.get(k), pool.get(p));
+                            CardGroup group4 = CardGroup.of(distinct.get(i), distinct.get(j), distinct.get(k), distinct.get(p));
                             if (classifyCandidateGroup(group4, cutJoker) == GroupType.SET) {
                                 meldSet.add(group4);
                             }
@@ -455,14 +504,35 @@ public final class HandEvaluator {
      * connector score is heavily penalized or reduced to 0.
      */
     public static int calculateConnectorScore(CardInstance candidate, List<CardInstance> pool, Card cutJoker, List<CardInstance> discardHistory, int deckCount) {
-        if (candidate == null || pool == null || candidate.isPrintedJoker() || candidate.getCard().isWildJoker(cutJoker)) {
+        return calculateConnectorScore(candidate, pool, pool, cutJoker, discardHistory, deckCount, deckCount >= 3);
+    }
+
+    /**
+     * Evaluates connection value strictly against {@code connectorPool} (unmelded free cards) while checking
+     * dead copies against {@code fullHand} + {@code discardHistory}, factoring multi-way waits, Q-K-A gaps,
+     * cut-joker scarcity (opponents never discard wild cards), and Tunnela pairs in 21-card games.
+     */
+    public static int calculateConnectorScore(
+            CardInstance candidate,
+            List<CardInstance> connectorPool,
+            List<CardInstance> fullHand,
+            Card cutJoker,
+            List<CardInstance> discardHistory,
+            int deckCount,
+            boolean includeTunnelaPairs
+    ) {
+        if (candidate == null || connectorPool == null || candidate.isPrintedJoker() || candidate.getCard().isWildJoker(cutJoker)) {
             return 0;
         }
         Card card = candidate.getCard();
-        int bestScore = 0;
+        List<CardInstance> seenPool = fullHand != null ? fullHand : connectorPool;
         int activeDeckCount = deckCount > 0 ? deckCount : 2;
+        int bestRunScore = 0;
+        int bestGapScore = 0;
+        int bestSetScore = 0;
+        int bestTunnelaScore = 0;
 
-        for (CardInstance other : pool) {
+        for (CardInstance other : connectorPool) {
             if (other == null || other.getInstanceId().equals(candidate.getInstanceId())) {
                 continue;
             }
@@ -471,67 +541,103 @@ public final class HandEvaluator {
             }
             Card oc = other.getCard();
 
-            // Same suit connector
             if (card.suit() == oc.suit()) {
                 int dLow = Math.abs(card.rank().getOrder() - oc.rank().getOrder());
                 int dHigh = Math.abs(card.rank().getAceHighOrder() - oc.rank().getAceHighOrder());
                 int d = Math.min(dLow, dHigh);
 
-                int minOrder = Math.min(card.rank().getOrder(), oc.rank().getOrder());
-                int maxOrder = Math.max(card.rank().getOrder(), oc.rank().getOrder());
-
-                if (d == 1) {
-                    // Consecutive run connector (e.g. 8-9)
-                    com.rummy.engine.model.Rank lower = minOrder > 1 ? com.rummy.engine.model.Rank.values()[minOrder - 2] : null;
-                    com.rummy.engine.model.Rank higher = maxOrder < 13 ? com.rummy.engine.model.Rank.values()[maxOrder] : null;
-
-                    int deadLower = lower != null ? countKnownCopies(card.suit(), lower, pool, discardHistory) : activeDeckCount;
-                    int deadHigher = higher != null ? countKnownCopies(card.suit(), higher, pool, discardHistory) : activeDeckCount;
-
-                    int outsLower = Math.max(0, activeDeckCount - deadLower);
-                    int outsHigher = Math.max(0, activeDeckCount - deadHigher);
-                    int totalOuts = outsLower + outsHigher;
-
-                    if (totalOuts == 0) {
-                        continue;
+                if (d == 0 && includeTunnelaPairs) {
+                    int deadSame = countKnownCopies(card.suit(), card.rank(), seenPool, discardHistory);
+                    int outsSame = Math.max(0, activeDeckCount - deadSame);
+                    if (outsSame > 0) {
+                        bestTunnelaScore = Math.max(bestTunnelaScore, outsSame * 12);
                     }
-                    // EV Score: scale score directly by the number of outs available in the deck
-                    bestScore = Math.max(bestScore, totalOuts * 5);
-                } else if (d == 2) {
-                    // One-gap run connector (e.g. 7-9 needs 8)
-                    com.rummy.engine.model.Rank gapRank = (minOrder >= 1 && minOrder <= 12)
-                            ? com.rummy.engine.model.Rank.values()[minOrder]
-                            : null;
-                    int deadGap = gapRank != null ? countKnownCopies(card.suit(), gapRank, pool, discardHistory) : activeDeckCount;
-
-                    int outsGap = Math.max(0, activeDeckCount - deadGap);
-
-                    if (outsGap == 0) {
-                        continue;
-                    }
-                    // EV Score: scale score directly by the number of outs available in the deck
-                    bestScore = Math.max(bestScore, outsGap * 5);
-                }
-            } else if (card.rank() == oc.rank()) {
-                // Same rank pair connector (different suit)
-                // In Rummy, sets require different suits. Count outs for the remaining 2 suits.
-                int outs = 0;
-                for (com.rummy.engine.model.Suit s : com.rummy.engine.model.Suit.values()) {
-                    if (s != card.suit() && s != oc.suit()) {
-                        int dead = countKnownCopies(s, card.rank(), pool, discardHistory);
-                        outs += Math.max(0, activeDeckCount - dead);
-                    }
-                }
-                if (outs == 0) {
                     continue;
                 }
-                // Sets are slightly less flexible than runs, use a 3.5 multiplier (e.g. 4 outs = 14 pts)
-                int score = (int)(outs * 3.5);
-                bestScore = Math.max(bestScore, score);
+
+                if (d == 1) {
+                    boolean useAceHigh = dHigh == 1 && dLow > 1;
+                    int minOrd = useAceHigh
+                            ? Math.min(card.rank().getAceHighOrder(), oc.rank().getAceHighOrder())
+                            : Math.min(card.rank().getOrder(), oc.rank().getOrder());
+                    int maxOrd = useAceHigh
+                            ? Math.max(card.rank().getAceHighOrder(), oc.rank().getAceHighOrder())
+                            : Math.max(card.rank().getOrder(), oc.rank().getOrder());
+
+                    com.rummy.engine.model.Rank lower = rankForAceAwareOrder(minOrd - 1);
+                    com.rummy.engine.model.Rank higher = rankForAceAwareOrder(maxOrd + 1);
+
+                    double outsLower = liveOutsWeight(card.suit(), lower, seenPool, discardHistory, activeDeckCount, cutJoker);
+                    double outsHigher = liveOutsWeight(card.suit(), higher, seenPool, discardHistory, activeDeckCount, cutJoker);
+                    int score = (int) Math.round((outsLower + outsHigher) * 5.0);
+                    bestRunScore = Math.max(bestRunScore, score);
+                } else if (d == 2) {
+                    com.rummy.engine.model.Rank gapRank;
+                    if (dHigh == 2 && (card.rank() == com.rummy.engine.model.Rank.ACE || oc.rank() == com.rummy.engine.model.Rank.ACE)) {
+                        gapRank = com.rummy.engine.model.Rank.KING;
+                    } else {
+                        int minOrder = Math.min(card.rank().getOrder(), oc.rank().getOrder());
+                        gapRank = (minOrder >= 1 && minOrder <= 11)
+                                ? com.rummy.engine.model.Rank.values()[minOrder]
+                                : null;
+                    }
+                    double outsGap = liveOutsWeight(card.suit(), gapRank, seenPool, discardHistory, activeDeckCount, cutJoker);
+                    int score = (int) Math.round(outsGap * 5.0);
+                    bestGapScore = Math.max(bestGapScore, score);
+                }
+            } else if (card.rank() == oc.rank()) {
+                double outs = 0;
+                for (com.rummy.engine.model.Suit s : com.rummy.engine.model.Suit.values()) {
+                    if (s != card.suit() && s != oc.suit()) {
+                        outs += liveOutsWeight(s, card.rank(), seenPool, discardHistory, activeDeckCount, cutJoker);
+                    }
+                }
+                if (outs > 0) {
+                    int score = (int) (outs * 3.5);
+                    bestSetScore = Math.max(bestSetScore, score);
+                }
             }
         }
 
-        return bestScore;
+        int primary = Math.max(Math.max(bestRunScore, bestGapScore), Math.max(bestSetScore, bestTunnelaScore));
+        if (primary == 0) {
+            return 0;
+        }
+        int secondarySum = bestRunScore + bestGapScore + bestSetScore + bestTunnelaScore - primary;
+        return primary + (int) Math.round(secondarySum * 0.55);
+    }
+
+    private static com.rummy.engine.model.Rank rankForAceAwareOrder(int order) {
+        if (order == 14) {
+            return com.rummy.engine.model.Rank.ACE;
+        }
+        if (order < 1 || order > 13) {
+            return null;
+        }
+        return com.rummy.engine.model.Rank.values()[order - 1];
+    }
+
+    private static double liveOutsWeight(
+            com.rummy.engine.model.Suit suit,
+            com.rummy.engine.model.Rank rank,
+            List<CardInstance> seenPool,
+            List<CardInstance> discardHistory,
+            int activeDeckCount,
+            Card cutJoker
+    ) {
+        if (suit == null || rank == null) {
+            return 0.0;
+        }
+        int dead = countKnownCopies(suit, rank, seenPool, discardHistory);
+        int outs = Math.max(0, activeDeckCount - dead);
+        if (outs == 0) {
+            return 0.0;
+        }
+        // Opponents almost never discard wild-joker ranks, so only closed-deck outs realistically apply
+        if (cutJoker != null && rank == cutJoker.rank()) {
+            return outs * 0.55;
+        }
+        return outs;
     }
 
     public static int calculateOpponentDangerScore(CardInstance candidate, Set<Card> opponentPicks) {
@@ -623,6 +729,17 @@ public final class HandEvaluator {
      * @param turnsPlayed     the bot's turns in this deal, counting the current one
      * @param activeOpponents opponents still playing this deal
      */
+    /**
+     * Whether a middle drop now costs less than playing on. Uses only the bot's own hand and public table
+     * facts (its turn count in the deal and how many opponents are still in it).
+     *
+     * Drops are kept for hands that are as good as lost: neither a pure sequence nor a joker by turn 6 against
+     * four or more opponents, or by turn 8 short-handed (proven mathematically in BotDropSimulationTest and
+     * BotStrengthBenchmarkTest). A single joker is enough to keep playing.
+     *
+     * @param turnsPlayed     the bot's turns in this deal, counting the current one
+     * @param activeOpponents opponents still playing this deal
+     */
     public static boolean shouldTakeMiddleDrop(
             List<CardInstance> hand,
             Card cutJoker,
@@ -654,5 +771,92 @@ public final class HandEvaluator {
 
         int firstDropTurn = activeOpponents >= 4 ? 6 : 8;
         return turnsPlayed >= firstDropTurn;
+    }
+
+    /**
+     * Counts how many disjoint Pure Sequences / Tunnelas exist in {@code hand}.
+     */
+    public static int countPureSequences(List<CardInstance> hand, Card cutJoker) {
+        if (hand == null || hand.size() < 3) {
+            return 0;
+        }
+        if (HandSolver.fits(hand)) {
+            int pureCount = 0;
+            for (CardGroup group : findAllCandidateMelds(hand, cutJoker)) {
+                if (classifyCandidateGroup(group, cutJoker) == GroupType.PURE_SEQUENCE) {
+                    // Use solver free/best count only if >= 1; fast greedy count suffices for 1-vs-many check
+                    pureCount++;
+                    break;
+                }
+            }
+            if (pureCount == 0) return 0;
+            return (int) evaluateDeadwood(hand, cutJoker).meldedGroups().stream()
+                    .filter(g -> classifyCandidateGroup(g, cutJoker) == GroupType.PURE_SEQUENCE)
+                    .count();
+        }
+        TwentyOneCardBotSolver solver21 = new TwentyOneCardBotSolver(hand, cutJoker);
+        return solver21.evaluate((1 << hand.size()) - 1).pureCount();
+    }
+
+    /**
+     * Turn-1 smart first drop: cuts losses at 20 points on crowded tables (4+ players) when dealt
+     * zero pure sequences, zero jokers, high deadwood (>= 65 pts), and at most one suited run connector.
+     * Never drops at heads-up/3-player tables, Deals games, or when a drop causes Pool elimination.
+     */
+    public static boolean shouldTakeFirstDrop(
+            List<CardInstance> hand,
+            Card cutJoker,
+            RummyRules rules,
+            int cumulativeScore,
+            int eliminationThreshold,
+            int activeOpponents
+    ) {
+        if (hand == null || rules == null || rules.isDealsGame() || activeOpponents < 3) {
+            return false;
+        }
+        int firstDrop = rules.getFirstDropPenalty();
+        if (firstDrop >= rules.getMiddleDropPenalty()) {
+            return false;
+        }
+        if (eliminationThreshold > 0 && cumulativeScore + firstDrop >= eliminationThreshold) {
+            return false;
+        }
+        if (hasPureSequence(hand, cutJoker)) {
+            return false;
+        }
+        if (hand.stream().anyMatch(c -> c.isPrintedJoker() || c.getCard().isWildJoker(cutJoker))) {
+            return false;
+        }
+        if (rules.scoreLosingHand(hand, cutJoker) < Math.max(65, firstDrop * 3)) {
+            return false;
+        }
+
+        int[] connectors = countSuitedRunConnectors(hand);
+        return connectors[0] <= 1 && connectors[1] <= 2;
+    }
+
+    /** Returns {@code [consecutiveSuitedPairs, totalConsecutiveAndOneGapSuitedPairs]}. */
+    private static int[] countSuitedRunConnectors(List<CardInstance> hand) {
+        int consecutive = 0;
+        int totalSuited = 0;
+        for (int i = 0; i < hand.size(); i++) {
+            Card a = hand.get(i).getCard();
+            for (int j = i + 1; j < hand.size(); j++) {
+                Card b = hand.get(j).getCard();
+                if (a.suit() == b.suit()) {
+                    int d = Math.min(
+                            Math.abs(a.rank().getOrder() - b.rank().getOrder()),
+                            Math.abs(a.rank().getAceHighOrder() - b.rank().getAceHighOrder())
+                    );
+                    if (d == 1) {
+                        consecutive++;
+                        totalSuited++;
+                    } else if (d == 2) {
+                        totalSuited++;
+                    }
+                }
+            }
+        }
+        return new int[] {consecutive, totalSuited};
     }
 }

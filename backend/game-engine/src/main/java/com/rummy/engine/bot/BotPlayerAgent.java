@@ -4,6 +4,7 @@ import com.rummy.engine.command.*;
 import com.rummy.engine.model.Card;
 import com.rummy.engine.model.CardInstance;
 import com.rummy.engine.model.PlayerGameView;
+import com.rummy.engine.model.PlayerStatus;
 import com.rummy.engine.model.TurnPhase;
 import com.rummy.engine.rules.RummyRules;
 
@@ -13,16 +14,21 @@ import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * Production AI Bot Player implementing zero-knowledge fair play.
- * Generates valid GameCommands based strictly on the player's private PlayerGameView.
+ * Generates valid GameCommands based strictly on the player's private PlayerGameView
+ * and public table history (picks, discards, passed open cards, standings, and rules).
  */
 public final class BotPlayerAgent implements PlayerAgent {
 
-    public static final String BOT_VERSION = "1.0.0";
+    public static final String BOT_VERSION = "2.0.0";
 
-    /** Chance of playing one more turn on a hand it would drop, so drops do not land on a fixed beat. */
+    /** Chance of playing one more turn on a hand it would middle-drop, so drops do not land on a fixed beat. */
     static final double DROP_HESITATION = 0.10;
-    /** Least improvement (in {@link HandSolver#cost} points) for which the bot shows its hand by taking the open card. */
+    /** Standard improvement (in {@link HandSolver#cost} points) required to expose hand by taking open card. */
     static final int OPEN_CARD_MIN_GAIN = 8;
+    /** Lower pickup threshold when an open card completes the mandatory 2nd sequence. */
+    static final int OPEN_CARD_SECOND_SEQ_GAIN = 4;
+    /** Lower pickup threshold when an open card leaves <= 2 unmelded cards (1-away wait). */
+    static final int OPEN_CARD_ONE_AWAY_GAIN = 2;
 
     private final String playerId;
     private final String displayName;
@@ -31,8 +37,9 @@ public final class BotPlayerAgent implements PlayerAgent {
     private final Set<Card> opponentPicks;
     private final Map<String, Set<Card>> opponentPicksByPlayer;
     private final Map<String, Set<Card>> opponentDiscardsByPlayer;
+    private final Map<String, Set<Card>> opponentPassedByPlayer;
     private int botTurnCountInDeal;
-    
+
     // Hand State Caching
     private String lastHandState = "";
     private HandEvaluator.EvaluationResult cachedDeadwood;
@@ -49,6 +56,7 @@ public final class BotPlayerAgent implements PlayerAgent {
         this.opponentPicks = java.util.concurrent.ConcurrentHashMap.newKeySet();
         this.opponentPicksByPlayer = new java.util.concurrent.ConcurrentHashMap<>();
         this.opponentDiscardsByPlayer = new java.util.concurrent.ConcurrentHashMap<>();
+        this.opponentPassedByPlayer = new java.util.concurrent.ConcurrentHashMap<>();
         this.botTurnCountInDeal = 0;
     }
 
@@ -70,9 +78,7 @@ public final class BotPlayerAgent implements PlayerAgent {
         return BOT_VERSION;
     }
 
-    /**
-     * Records a card picked by an opponent from the open discard pile.
-     */
+    /** Records a card picked by an opponent from the open discard pile. */
     public void recordOpponentPick(Card card) {
         if (card != null && !card.isPrintedJoker()) {
             opponentPicks.add(card);
@@ -87,7 +93,8 @@ public final class BotPlayerAgent implements PlayerAgent {
         if (card != null && !card.isPrintedJoker()) {
             opponentPicks.add(card);
             if (opponentPlayerId != null) {
-                opponentPicksByPlayer.computeIfAbsent(opponentPlayerId, k -> java.util.concurrent.ConcurrentHashMap.newKeySet()).add(card);
+                opponentPicksByPlayer.computeIfAbsent(opponentPlayerId,
+                        k -> java.util.concurrent.ConcurrentHashMap.newKeySet()).add(card);
             }
         }
     }
@@ -98,17 +105,27 @@ public final class BotPlayerAgent implements PlayerAgent {
      */
     public void recordOpponentDiscard(String opponentPlayerId, Card card) {
         if (opponentPlayerId != null && card != null && !card.isPrintedJoker()) {
-            opponentDiscardsByPlayer.computeIfAbsent(opponentPlayerId, k -> java.util.concurrent.ConcurrentHashMap.newKeySet()).add(card);
+            opponentDiscardsByPlayer.computeIfAbsent(opponentPlayerId,
+                    k -> java.util.concurrent.ConcurrentHashMap.newKeySet()).add(card);
         }
     }
 
     /**
-     * Resets the memory of opponent picks at the start of each new deal.
+     * Records a pickable open discard card that an opponent explicitly passed over (drew from closed deck instead).
      */
+    public void recordOpponentPass(String opponentPlayerId, Card ignoredOpenCard) {
+        if (opponentPlayerId != null && ignoredOpenCard != null && !ignoredOpenCard.isPrintedJoker()) {
+            opponentPassedByPlayer.computeIfAbsent(opponentPlayerId,
+                    k -> java.util.concurrent.ConcurrentHashMap.newKeySet()).add(ignoredOpenCard);
+        }
+    }
+
+    /** Resets the memory of opponent table actions at the start of each new deal. */
     public void resetDealMemory() {
         opponentPicks.clear();
         opponentPicksByPlayer.clear();
         opponentDiscardsByPlayer.clear();
+        opponentPassedByPlayer.clear();
         botTurnCountInDeal = 0;
         lastHandState = "";
         cachedDeadwood = null;
@@ -120,6 +137,10 @@ public final class BotPlayerAgent implements PlayerAgent {
 
     public Map<String, Set<Card>> getOpponentPicksByPlayer() {
         return Collections.unmodifiableMap(opponentPicksByPlayer);
+    }
+
+    public Map<String, Set<Card>> getOpponentPassedByPlayer() {
+        return Collections.unmodifiableMap(opponentPassedByPlayer);
     }
 
     @Override
@@ -138,10 +159,19 @@ public final class BotPlayerAgent implements PlayerAgent {
         if (view.turnPhase() == TurnPhase.AWAITING_DRAW) {
             botTurnCountInDeal++;
 
-            if (view.hasTakenFirstTurn() && difficulty != BotDifficulty.EASY) {
-                int activeOpponents = (int) view.opponents().stream()
-                        .filter(o -> o.status() == com.rummy.engine.model.PlayerStatus.ACTIVE)
-                        .count();
+            int activeOpponents = (int) view.opponents().stream()
+                    .filter(o -> o.status() == PlayerStatus.ACTIVE)
+                    .count();
+
+            // Turn-1 smart first drop (20 pts) on hopeless opening hands at multiplayer tables
+            if (!view.hasTakenFirstTurn() && view.firstDropAvailable() && difficulty == BotDifficulty.HARD) {
+                if (HandEvaluator.shouldTakeFirstDrop(view.hand(), cutCard, rules,
+                        view.viewerCumulativeScore(), view.eliminationThreshold(), activeOpponents)) {
+                    return new DropCommand(cmdId, view.gameId(), playerId, now);
+                }
+            }
+
+            if (view.hasTakenFirstTurn() && difficulty != BotDifficulty.EASY && !shouldHoldInDeals(view, rules)) {
                 if (HandEvaluator.shouldTakeMiddleDrop(view.hand(), cutCard, rules, view.viewerCumulativeScore(),
                         view.eliminationThreshold(), botTurnCountInDeal, activeOpponents)
                         && random.nextDouble() >= DROP_HESITATION) {
@@ -168,6 +198,7 @@ public final class BotPlayerAgent implements PlayerAgent {
             if (!isTopJoker) {
                 // INTENTIONAL BLUNDER: Medium bot has 8% chance to ignore a good open card
                 boolean blunder = (difficulty == BotDifficulty.MEDIUM && random.nextDouble() < 0.08);
+                int deckCount = rules != null ? rules.getDeckCount() : 2;
 
                 if (!blunder) {
                     // 1. Instant win declaration check
@@ -177,16 +208,23 @@ public final class BotPlayerAgent implements PlayerAgent {
                         return new DrawCommand(cmdId, view.gameId(), playerId, DrawSource.DISCARD_PILE, now);
                     }
 
-                    // 2. Pure Sequence priority: If card creates a natural Pure Sequence, always pick it!
-                    boolean formsPure = HandEvaluator.doesCardFormPureSequence(topDiscard, view.hand());
-                    if (formsPure) {
+                    // 2. Pure Sequence / Tunnela priority: if open card creates one naturally, pick it immediately!
+                    if (HandEvaluator.doesCardFormPureSequence(topDiscard, view.hand())) {
                         return new DrawCommand(cmdId, view.gameId(), playerId, DrawSource.DISCARD_PILE, now);
                     }
 
-                    // 3. With a pure sequence in hand, take open cards that genuinely bring the hand closer to declaring
-                    boolean hasPure = HandEvaluator.hasPureSequence(view.hand(), cutCard);
-                    if (hasPure && takingOpenCardPays(potentialHand, topDiscard, cutCard)) {
-                        return new DrawCommand(cmdId, view.gameId(), playerId, DrawSource.DISCARD_PILE, now);
+                    // 3. Variants requiring 3 pure sequences (21-Card): only pick non-pure open cards once 3 pures exist
+                    int requiredPure = rules != null ? rules.getRequiredPureSequences() : 1;
+                    if (requiredPure >= 3) {
+                        int pureCount = HandEvaluator.countPureSequences(view.hand(), cutCard);
+                        if (pureCount >= requiredPure && takingOpenCardPays21(potentialHand, cutCard)) {
+                            return new DrawCommand(cmdId, view.gameId(), playerId, DrawSource.DISCARD_PILE, now);
+                        }
+                    } else {
+                        boolean hasPure = HandEvaluator.hasPureSequence(view.hand(), cutCard);
+                        if (takingOpenCardPays(potentialHand, topDiscard, cutCard, view.discardHistory(), deckCount, hasPure)) {
+                            return new DrawCommand(cmdId, view.gameId(), playerId, DrawSource.DISCARD_PILE, now);
+                        }
                     }
                 }
             }
@@ -196,23 +234,75 @@ public final class BotPlayerAgent implements PlayerAgent {
     }
 
     /**
-     * Whether the hand after taking the open card (the last card of {@code handWithOpenCard}) and making its
-     * best discard is clearly better than the hand now.
+     * Evaluates whether picking the open card (last index of {@code handWithOpenCard}) improves the hand
+     * via meld completion, 2nd sequence/1-away step, connector-boosted deadwood swap, or (on HARD without
+     * a pure yet) forming a cheap consecutive pure-run pair while discarding dead high cards.
      */
-    private boolean takingOpenCardPays(List<CardInstance> handWithOpenCard, CardInstance openCard, Card cutCard) {
+    private boolean takingOpenCardPays(
+            List<CardInstance> handWithOpenCard,
+            CardInstance openCard,
+            Card cutCard,
+            List<CardInstance> discardHistory,
+            int deckCount,
+            boolean hasPure
+    ) {
         int openIndex = handWithOpenCard.size() - 1;
         if (!HandSolver.fits(handWithOpenCard)) {
-            return HandEvaluator.doesCardImproveHand(openCard, handWithOpenCard.subList(0, openIndex), cutCard);
+            return hasPure && HandEvaluator.doesCardImproveHand(openCard, handWithOpenCard.subList(0, openIndex), cutCard);
         }
         HandSolver solver = new HandSolver(handWithOpenCard, cutCard);
-        int now = solver.cost(solver.without(openIndex));
-        int bestAfter = Integer.MAX_VALUE;
+        HandSolver.Solution now = solver.solve(solver.without(openIndex));
+        HandSolver.Solution bestAfter = null;
         for (int i = 0; i < handWithOpenCard.size(); i++) {
             if (i != openIndex) {
-                bestAfter = Math.min(bestAfter, solver.cost(solver.without(i)));
+                HandSolver.Solution cand = solver.solve(solver.without(i));
+                if (bestAfter == null || cand.cost() < bestAfter.cost()
+                        || (cand.cost() == bestAfter.cost() && cand.unmeldedCount() < bestAfter.unmeldedCount())) {
+                    bestAfter = cand;
+                }
             }
         }
-        return bestAfter <= now - OPEN_CARD_MIN_GAIN;
+        if (bestAfter == null) {
+            return false;
+        }
+        int gain = now.cost() - bestAfter.cost();
+        int openPts = openCard.getCard().points(cutCard);
+
+        // Before having any pure sequence, only complete 3-card pures or winning shows rather than exposing 2-card draws
+        if (!hasPure) {
+            return false;
+        }
+
+        if (bestAfter.hasPure() && bestAfter.hasTwoSequences()) {
+            if (!now.hasTwoSequences() && gain >= OPEN_CARD_SECOND_SEQ_GAIN) {
+                return true;
+            }
+            if (bestAfter.unmeldedCount() <= 2 && gain >= OPEN_CARD_ONE_AWAY_GAIN) {
+                return true;
+            }
+        }
+        int requiredGain = (botTurnCountInDeal <= 2 && !now.hasTwoSequences() && openPts >= 10)
+                ? 10
+                : OPEN_CARD_MIN_GAIN;
+        return gain >= requiredGain;
+    }
+
+    private boolean takingOpenCardPays21(List<CardInstance> handWithOpenCard, Card cutCard) {
+        int openIndex = handWithOpenCard.size() - 1;
+        TwentyOneCardBotSolver solver21 = new TwentyOneCardBotSolver(handWithOpenCard, cutCard);
+        TwentyOneCardBotSolver.Evaluation now = solver21.evaluate(solver21.without(openIndex));
+        int bestCost = Integer.MAX_VALUE;
+        int bestUnmelded = Integer.MAX_VALUE;
+        for (int i = 0; i < handWithOpenCard.size(); i++) {
+            if (i == openIndex) continue;
+            TwentyOneCardBotSolver.Evaluation cand = solver21.evaluateWithout(i, now);
+            if (cand.cost() < bestCost || (cand.cost() == bestCost && cand.unmeldedCount() < bestUnmelded)) {
+                bestCost = cand.cost();
+                bestUnmelded = cand.unmeldedCount();
+            }
+        }
+        int gain = now.cost() - bestCost;
+        return gain >= OPEN_CARD_MIN_GAIN || (bestUnmelded <= 2 && gain >= OPEN_CARD_ONE_AWAY_GAIN);
     }
 
     private GameCommand decideDiscardOrDeclare(PlayerGameView view, Card cutCard, RummyRules rules, String cmdId, Instant now) {
@@ -221,25 +311,30 @@ public final class BotPlayerAgent implements PlayerAgent {
                 ? view.drawnCardInstanceId()
                 : null;
 
-        // 1. Check if 14 cards contain a winning declaration
+        // 1. Check if post-draw hand contains a winning declaration
         Optional<HandEvaluator.EvaluationResult> winning = HandEvaluator.findWinningDeclaration(hand, cutCard, rules, forbiddenCardId);
         if (winning.isPresent()) {
             HandEvaluator.EvaluationResult win = winning.get();
             return new DeclareCommand(cmdId, view.gameId(), playerId, win.finishCard().getInstanceId(), win.meldedGroups(), now);
         }
 
-        // 2. Identify the next active player clockwise to enforce downstream defensive blocking
+        // 2. Identify the immediate next clockwise active opponent for downstream defense
         String nextPlayerId = findNextActiveOpponentId(view);
         int deckCount = rules != null ? rules.getDeckCount() : 2;
 
         if (difficulty != BotDifficulty.EASY && HandSolver.fits(hand)) {
-            CardInstance best = chooseDiscard(view, cutCard, forbiddenCardId, nextPlayerId, deckCount);
+            CardInstance best = chooseDiscard(view, cutCard, forbiddenCardId, nextPlayerId, deckCount, rules);
             if (best != null) {
                 return new DiscardCommand(cmdId, view.gameId(), playerId, best.getInstanceId(), now);
             }
+        } else if (difficulty != BotDifficulty.EASY && rules != null && rules.getRequiredPureSequences() >= 3) {
+            CardInstance best21 = chooseDiscard21(view, cutCard, forbiddenCardId, nextPlayerId, deckCount, rules);
+            if (best21 != null) {
+                return new DiscardCommand(cmdId, view.gameId(), playerId, best21.getInstanceId(), now);
+            }
         }
 
-        // 3. Select optimal discard by finding the best card to release (lowest value to us, safest against opponents)
+        // 3. Fallback selection for EASY difficulty or edge hand sizes
         HandEvaluator.EvaluationResult eval = getCachedDeadwood(view, cutCard);
         List<CardInstance> deadwood = eval.deadwoodCards();
 
@@ -249,7 +344,6 @@ public final class BotPlayerAgent implements PlayerAgent {
                 .toList();
 
         if (!eligibleDeadwood.isEmpty()) {
-            // Sort deadwood by discard desirability descending (highest score is discarded first)
             List<CardInstance> sortedDeadwood = new ArrayList<>(eligibleDeadwood);
             sortedDeadwood.sort((c1, c2) -> {
                 int score1 = calculateDiscardDesirability(c1, view, cutCard, nextPlayerId, deckCount);
@@ -258,14 +352,11 @@ public final class BotPlayerAgent implements PlayerAgent {
             });
 
             if (difficulty == BotDifficulty.EASY && sortedDeadwood.size() > 1 && random.nextDouble() < 0.25) {
-                // Easy bot occasionally picks a random deadwood card
                 cardToDiscard = sortedDeadwood.get(random.nextInt(sortedDeadwood.size()));
             } else {
                 cardToDiscard = sortedDeadwood.get(0);
             }
         } else {
-            // If all deadwood cards were somehow the forbidden card or cards are in melds,
-            // pick a card with the highest discard desirability that isn't a joker and not forbidden
             cardToDiscard = hand.stream()
                     .filter(c -> forbiddenCardId == null || !c.getInstanceId().equals(forbiddenCardId))
                     .filter(c -> !c.isPrintedJoker() && !c.getCard().isWildJoker(cutCard))
@@ -280,23 +371,22 @@ public final class BotPlayerAgent implements PlayerAgent {
     }
 
     /**
-     * Picks the discard that leaves the closest hand to a declaration ({@link HandSolver#cost}), counting
-     * also the connections the card would still offer and how much it would help the opponents. Jokers and
-     * the card just taken from the open pile are kept. Returns null if nothing may be discarded.
+     * Picks the discard that leaves the closest declarable 13-card hand ({@link HandSolver.Solution}),
+     * measuring connectors strictly against free/unmelded cards, rewarding 1-away waits, shedding high deadwood
+     * under late-game / elimination pressure, and avoiding feeding opponents (or preferring passed safe cards).
      */
-    private CardInstance chooseDiscard(PlayerGameView view, Card cutCard, String forbiddenCardId, String nextPlayerId, int deckCount) {
+    private CardInstance chooseDiscard(
+            PlayerGameView view,
+            Card cutCard,
+            String forbiddenCardId,
+            String nextPlayerId,
+            int deckCount,
+            RummyRules rules
+    ) {
         List<CardInstance> hand = view.hand();
         HandSolver solver = new HandSolver(hand, cutCard);
-        double dangerWeight = 0.3;
-        int limit = view.eliminationThreshold();
-        if (difficulty == BotDifficulty.HARD && limit > 0) {
-            int score = view.viewerCumulativeScore();
-            if (score >= limit * 0.75) {
-                dangerWeight = 0.15;
-            } else if (score <= limit * 0.25) {
-                dangerWeight = 0.4;
-            }
-        }
+        RiskProfile risk = computeRiskProfile(view, rules);
+
         CardInstance best = null;
         double bestCost = Double.MAX_VALUE;
         for (int i = 0; i < hand.size(); i++) {
@@ -304,11 +394,24 @@ public final class BotPlayerAgent implements PlayerAgent {
             if (c.getInstanceId().equals(forbiddenCardId) || c.isPrintedJoker() || c.getCard().isWildJoker(cutCard)) {
                 continue;
             }
-            double cost = solver.cost(solver.without(i))
-                    + HandEvaluator.calculateConnectorScore(c, hand, cutCard, view.discardHistory(), deckCount)
-                    + dangerWeight * dangerScore(c, nextPlayerId);
-            if (cost < bestCost) {
-                bestCost = cost;
+            HandSolver.Solution sol = solver.solve(solver.without(i));
+            List<CardInstance> connectorPool = new ArrayList<>(sol.unmeldedCount() + 1);
+            connectorPool.addAll(solver.cardsInMask(sol.freeMask()));
+            connectorPool.add(c);
+
+            int connScore = HandEvaluator.calculateConnectorScore(
+                    c, connectorPool, hand, cutCard, view.discardHistory(), deckCount, false);
+            // Before forming a pure sequence, strongly protect consecutive suited run pairs over deadwood points
+            if (!sol.hasPure() && connScore >= 10) {
+                connScore += 10;
+            }
+            double oneAwayBonus = (sol.hasPure() && sol.hasTwoSequences() && sol.unmeldedCount() <= 2) ? -12.0 : 0.0;
+            double dangerAdj = dangerAdjustment(c, nextPlayerId, risk.dangerWeight);
+            double extraHighCardShed = risk.extraPointsWeight * c.getCard().points(cutCard);
+
+            double totalCost = sol.cost() + connScore + dangerAdj + oneAwayBonus - extraHighCardShed;
+            if (totalCost < bestCost) {
+                bestCost = totalCost;
                 best = c;
             }
         }
@@ -316,17 +419,124 @@ public final class BotPlayerAgent implements PlayerAgent {
     }
 
     /**
-     * How much discarding {@code c} would help opponents, from the open cards they took. Halved against the
-     * next player when they have thrown away a card of the same rank or a near card of the same suit.
+     * Picks the strongest discard in 21-Card Rummy using {@link TwentyOneCardBotSolver}
+     * (prioritizing 3 pure sequences / Tunnelas first and keeping Tunnela pairs).
      */
+    private CardInstance chooseDiscard21(
+            PlayerGameView view,
+            Card cutCard,
+            String forbiddenCardId,
+            String nextPlayerId,
+            int deckCount,
+            RummyRules rules
+    ) {
+        List<CardInstance> hand = view.hand();
+        TwentyOneCardBotSolver solver21 = new TwentyOneCardBotSolver(hand, cutCard);
+        TwentyOneCardBotSolver.Evaluation baseline = solver21.evaluate(solver21.fullMask());
+        RiskProfile risk = computeRiskProfile(view, rules);
+
+        CardInstance best = null;
+        double bestCost = Double.MAX_VALUE;
+        for (int i = 0; i < hand.size(); i++) {
+            CardInstance c = hand.get(i);
+            if (c.getInstanceId().equals(forbiddenCardId) || c.isPrintedJoker() || c.getCard().isWildJoker(cutCard)) {
+                continue;
+            }
+            TwentyOneCardBotSolver.Evaluation eval = solver21.evaluateWithout(i, baseline);
+            List<CardInstance> connectorPool = new ArrayList<>(eval.unmeldedCount() + 1);
+            connectorPool.addAll(solver21.cardsInMask(eval.freeMask()));
+            connectorPool.add(c);
+
+            int connScore = HandEvaluator.calculateConnectorScore(
+                    c, connectorPool, hand, cutCard, view.discardHistory(), deckCount, true);
+            double oneAwayBonus = (eval.pureCount() >= 3 && eval.unmeldedCount() <= 2) ? -14.0 : 0.0;
+            double dangerAdj = dangerAdjustment(c, nextPlayerId, risk.dangerWeight);
+            double extraHighCardShed = risk.extraPointsWeight * c.getCard().points(cutCard);
+
+            double totalCost = eval.cost() + connScore + dangerAdj + oneAwayBonus - extraHighCardShed;
+            if (totalCost < bestCost) {
+                bestCost = totalCost;
+                best = c;
+            }
+        }
+        return best;
+    }
+
+    private record RiskProfile(double dangerWeight, double extraPointsWeight) {}
+
+    private RiskProfile computeRiskProfile(PlayerGameView view, RummyRules rules) {
+        double dangerWeight = 0.30;
+        double extraPointsWeight = 0.0;
+
+        int limit = view.eliminationThreshold();
+        int score = view.viewerCumulativeScore();
+        if (difficulty == BotDifficulty.HARD && limit > 0) {
+            if (score >= limit * 0.70) {
+                dangerWeight = 0.15;
+                extraPointsWeight = 0.40;
+            } else if (score <= limit * 0.25) {
+                dangerWeight = 0.42;
+            }
+        }
+
+        // Deals final-round pressure awareness
+        if (difficulty == BotDifficulty.HARD && rules != null && rules.isDealsGame()
+                && view.totalDeals() > 1 && view.dealNumber() >= view.totalDeals()
+                && view.standings() != null && !view.standings().isEmpty()) {
+            int maxChips = view.standings().stream().mapToInt(PlayerGameView.PlayerStanding::cumulativeScore).max().orElse(score);
+            if (score < maxChips) {
+                dangerWeight = Math.min(dangerWeight, 0.20);
+            } else {
+                dangerWeight = Math.max(dangerWeight, 0.45);
+            }
+        }
+
+        // Show-proximity / late-game urgency (6+ bot turns or multiple open picks by opponents)
+        boolean opponentWarmingUp = opponentPicksByPlayer.values().stream().anyMatch(s -> s.size() >= 2);
+        if (botTurnCountInDeal >= 6 || opponentWarmingUp) {
+            dangerWeight += 0.14;
+            extraPointsWeight = Math.max(extraPointsWeight, 0.22);
+        }
+        return new RiskProfile(dangerWeight, extraPointsWeight);
+    }
+
+    private double dangerAdjustment(CardInstance c, String nextPlayerId, double dangerWeight) {
+        int danger = dangerScore(c, nextPlayerId);
+        if (danger > 0) {
+            return dangerWeight * danger;
+        }
+        if (nextPlayerId == null) {
+            return 0.0;
+        }
+        boolean passed = nextPlayerPassedCard(c.getCard(), opponentPassedByPlayer.get(nextPlayerId));
+        boolean rejected = nextPlayerRejected(c.getCard(), opponentDiscardsByPlayer.get(nextPlayerId));
+        // Tiny tiebreaker (-0.25) so same-tier deadwood prefers rejected cards without overruling real point differences
+        if (passed) {
+            return rejected ? -5.25 : -5.0;
+        }
+        return rejected ? -0.25 : 0.0;
+    }
+
     private int dangerScore(CardInstance c, String nextPlayerId) {
         int danger = !opponentPicksByPlayer.isEmpty() && nextPlayerId != null
                 ? HandEvaluator.calculateOpponentDangerScore(c, opponentPicksByPlayer, nextPlayerId)
                 : HandEvaluator.calculateOpponentDangerScore(c, opponentPicks);
-        if (danger > 0 && nextPlayerId != null && nextPlayerRejected(c.getCard(), opponentDiscardsByPlayer.get(nextPlayerId))) {
-            danger /= 2;
+        if (danger > 0 && nextPlayerId != null) {
+            if (nextPlayerRejected(c.getCard(), opponentDiscardsByPlayer.get(nextPlayerId))) {
+                danger /= 2;
+            }
+            if (nextPlayerPassedCard(c.getCard(), opponentPassedByPlayer.get(nextPlayerId))) {
+                danger /= 2;
+            }
         }
         return danger;
+    }
+
+    private static boolean nextPlayerPassedCard(Card card, Set<Card> passedCards) {
+        if (passedCards == null || passedCards.isEmpty()) {
+            return false;
+        }
+        return passedCards.contains(card);
     }
 
     private static boolean nextPlayerRejected(Card card, Set<Card> discards) {
@@ -348,17 +558,15 @@ public final class BotPlayerAgent implements PlayerAgent {
         return false;
     }
 
-    /**
-     * Calculates how desirable a card is to discard.
-     * Incorporates Card Counting (dead card awareness in discard history) and Next-Player Downstream Defense.
-     */
+    private boolean shouldHoldInDeals(PlayerGameView view, RummyRules rules) {
+        return rules != null && rules.isDealsGame() && view.totalDeals() > 1 && view.dealNumber() >= view.totalDeals();
+    }
+
     private int calculateDiscardDesirability(CardInstance c, PlayerGameView view, Card cutCard, String nextPlayerId, int deckCount) {
         int rawPts = c.getCard().points(cutCard);
         int connScore = HandEvaluator.calculateConnectorScore(c, view.hand(), cutCard, view.discardHistory(), deckCount);
-        int dangerScore = difficulty == BotDifficulty.EASY ? 0 : dangerScore(c, nextPlayerId);
+        int danger = difficulty == BotDifficulty.EASY ? 0 : dangerScore(c, nextPlayerId);
 
-        // DYNAMIC RISK ASSESSMENT
-        // Base weights: Points (want to throw), Connector (want to keep), Danger (bad to throw)
         double pointsWeight = 2.0;
         double dangerWeight = 3.0;
 
@@ -367,29 +575,22 @@ public final class BotPlayerAgent implements PlayerAgent {
             int limit = view.eliminationThreshold();
             if (limit > 0) {
                 if (score >= limit * 0.75) {
-                    // Critical danger of elimination. Getting caught with points is fatal.
-                    // Must discard high point cards even if slightly dangerous.
-                    pointsWeight = 3.5; 
-                    dangerWeight = 2.0; 
+                    pointsWeight = 3.5;
+                    dangerWeight = 2.0;
                 } else if (score <= limit * 0.25) {
-                    // Safe zone. Can afford to hold high points if it means starving opponents.
                     pointsWeight = 1.0;
                     dangerWeight = 4.0;
                 }
             }
         }
 
-        return (int) (rawPts * pointsWeight) - connScore - (int) (dangerScore * dangerWeight);
+        return (int) (rawPts * pointsWeight) - connScore - (int) (danger * dangerWeight);
     }
 
-    /**
-     * Finds the immediate next active opponent sitting clockwise from the viewer.
-     * Discarded cards are directly offered to this player first, requiring highest defensive caution.
-     */
     private String findNextActiveOpponentId(PlayerGameView view) {
         int viewerSeat = view.viewerSeatIndex();
         List<PlayerGameView.OpponentView> activeOpponents = view.opponents().stream()
-                .filter(o -> o.status() == com.rummy.engine.model.PlayerStatus.ACTIVE)
+                .filter(o -> o.status() == PlayerStatus.ACTIVE)
                 .toList();
         if (activeOpponents.isEmpty()) {
             return null;
@@ -406,60 +607,46 @@ public final class BotPlayerAgent implements PlayerAgent {
         return activeOpponents.get(0).playerId();
     }
 
-    /**
-     * Gets or calculates deadwood. Uses caching to avoid recalculation if hand hasn't changed.
-     */
     private HandEvaluator.EvaluationResult getCachedDeadwood(PlayerGameView view, Card cutCard) {
         List<String> ids = new ArrayList<>();
         for (CardInstance c : view.hand()) ids.add(c.getInstanceId());
         Collections.sort(ids);
         String currentState = String.join(",", ids);
-        
+
         if (!currentState.equals(lastHandState) || cachedDeadwood == null) {
             lastHandState = currentState;
             cachedDeadwood = HandEvaluator.evaluateDeadwood(view.hand(), cutCard);
         }
         return cachedDeadwood;
     }
-    /**
-     * Computes a human-like delay for the bot's turn action.
-     */
+
     public long getThinkTimeMillis(PlayerGameView view, RummyRules rules, int totalPlayers) {
         long thinkMillis;
         TurnPhase phase = view.turnPhase();
 
-        // Base think time based on phase
         if (phase == TurnPhase.AWAITING_DRAW) {
             thinkMillis = ThreadLocalRandom.current().nextLong(1000, 2500);
         } else {
             thinkMillis = ThreadLocalRandom.current().nextLong(1500, 3500);
         }
 
-        // Difficulty modifiers
         if (difficulty == BotDifficulty.HARD) {
-            // Hard bot thinks slightly faster because it is a "pro"
             thinkMillis = (long) (thinkMillis * 0.85);
         } else if (difficulty == BotDifficulty.EASY) {
-            // Easy bot is a beginner, takes longer
             thinkMillis = (long) (thinkMillis * 1.3);
         }
 
-        // Initial Sorting Delay on Turn 1
         if (!view.hasTakenFirstTurn() && phase == TurnPhase.AWAITING_DRAW) {
             int cardsPerPlayer = rules != null ? rules.getCardsPerPlayer() : 13;
             int totalCards = totalPlayers * cardsPerPlayer;
-            // Deal animation duration roughly
             long dealDurationMs = Math.max(0, totalCards - 1) * 120L + 460L + 280L;
-            // Human needs extra 3-5 seconds to arrange cards after deal
             long initialArrangementTime = ThreadLocalRandom.current().nextLong(3000, 5000);
             thinkMillis += dealDurationMs + initialArrangementTime;
         }
 
-        // Emotional Tilt / High Pressure check (takes longer to decide if critical)
         int score = view.viewerCumulativeScore();
         int limit = view.eliminationThreshold();
         if (limit > 0 && score >= limit * 0.75) {
-            // High pressure, takes extra time to think
             thinkMillis += ThreadLocalRandom.current().nextLong(1500, 3000);
         }
 

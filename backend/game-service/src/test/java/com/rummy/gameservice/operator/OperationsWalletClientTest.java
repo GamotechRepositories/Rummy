@@ -4,7 +4,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rummy.gameservice.persistence.document.WalletTransactionDocument;
 import com.rummy.gameservice.security.JwtService;
+import com.rummy.gameservice.wallet.GameSettlementResult;
 import com.rummy.gameservice.wallet.InsufficientBalanceException;
+import com.rummy.gameservice.wallet.SettlementService;
+import com.rummy.gameservice.wallet.StakeEscrowService;
 import com.rummy.gameservice.wallet.WalletService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -202,15 +205,16 @@ class OperationsWalletClientTest {
         assertThat(refundBody.get("roundid").asText()).isEqualTo("TKT_1");
         assertThat(wallet.getOrCreateWallet(playerId).getBalance()).isEqualByComparingTo("1000.0");
 
-        // 3. Points partial unlost stake refund -> ttype=1, game_type="spin", bet=0, win=60
+        // 3. Points partial unlost stake refund -> ttype=2, game_type="refund", bet=60, win=0 (never reported as a win)
         ops.enqueue(200, "{\"status\":true,\"message\":1060.0}");
         wallet.credit(playerId, new BigDecimal("60.00"), "GAME_REFUND", "REFUND_G2_" + playerId, "G_2",
-                "Unlost stake refund", Map.of("gameId", "G_2"));
+                "Unlost stake refund", Map.of("gameId", "G_2", "escrowId", "STAKE_TKT_1"));
         var partialBody = ops.calls.get(3).body();
-        assertThat(partialBody.get("ttype").asInt()).isEqualTo(1);
-        assertThat(partialBody.get("game_type").asText()).isEqualTo("spin");
-        assertThat(partialBody.get("bet").decimalValue()).isEqualByComparingTo("0");
-        assertThat(partialBody.get("win").decimalValue()).isEqualByComparingTo("60");
+        assertThat(partialBody.get("ttype").asInt()).isEqualTo(2);
+        assertThat(partialBody.get("game_type").asText()).isEqualTo("refund");
+        assertThat(partialBody.get("bet").decimalValue()).isEqualByComparingTo("60");
+        assertThat(partialBody.get("win").decimalValue()).isEqualByComparingTo("0");
+        assertThat(partialBody.get("roundid").asText()).isEqualTo("TKT_1");
 
         // 4. Failed win credit (502 x3) -> queued in outbox with exact tranid, delivered on retry with authoritative balance sync
         ops.enqueue(502, "ERR-0020");
@@ -297,5 +301,94 @@ class OperationsWalletClientTest {
         ops.enqueue(200, "{\"status\":true,\"message\":420.0}");
         var snapAfterDebit = wallet.fetchBalanceSnapshot(playerId);
         assertThat(snapAfterDebit.balance()).isEqualByComparingTo("420.0");
+    }
+
+    @Test
+    @DisplayName("Points Rummy losing player unlost stake refund sends ttype=2 game_type=refund bet=refund win=0 with original debit roundid")
+    void pointsRummyLoserRefundSendsTtype2WithOriginalDebitRoundId() {
+        OperatorRegistry registry = OperatorRegistry.inMemory();
+        JwtService jwt = new JwtService("SecretSigningKeyForTestingPurposesMustBeAtLeast32BytesLong!", 1);
+        OperatorLaunchService launches = new OperatorLaunchService(registry, jwt, null, "http://localhost:5173", 120, 12);
+        StubOperationsClient ops = new StubOperationsClient();
+        launches.setOperationsClient(ops);
+
+        OperatorWalletOutbox outbox = new OperatorWalletOutbox(null);
+        outbox.setOperationsClient(ops);
+        outbox.setOperatorLaunches(launches);
+
+        WalletService wallet = new WalletService();
+        wallet.setOperatorWallet(registry, null, outbox);
+        wallet.setOperationsClient(ops);
+        wallet.setOperatorLaunches(launches);
+
+        com.rummy.gameservice.cluster.ClusterNodeService cluster =
+                new com.rummy.gameservice.cluster.ClusterNodeService(
+                        new com.rummy.gameservice.routing.TableRoutingRegistry(null, "test-node-1"), null, 45);
+        StakeEscrowService escrows = new StakeEscrowService(null, wallet, cluster);
+        SettlementService settlements = SettlementService.inline(wallet);
+        settlements.setEscrows(escrows);
+
+        ops.enqueue(200, "{\"status\":true,\"message\":100.0}");
+        String loserId = launches.redeemOperations(new OperatorLaunchService.OperationsLaunchRequest(
+                "tok_loser", "ALPHA-TEST", "1001", "RUMMY", "Bob", "EXT_BOB", "INR", "en", null, null
+        )).session().playerId();
+
+        ops.enqueue(200, "{\"status\":true,\"message\":200.0}");
+        String winnerId = launches.redeemOperations(new OperatorLaunchService.OperationsLaunchRequest(
+                "tok_winner", "ALPHA-TEST", "1001", "RUMMY", "Alice", "EXT_ALICE_2", "INR", "en", null, null
+        )).session().playerId();
+
+        // Matchmaking debits Rs 8 each before gameId exists -> roundid is ticketId ("rnd8841" / "rnd8842")
+        String loserEscrow = "STAKE_rnd8841";
+        String winnerEscrow = "STAKE_rnd8842";
+        escrows.open(loserEscrow, loserId, 8L, null, null);
+        escrows.open(winnerEscrow, winnerId, 8L, null, null);
+
+        ops.enqueue(200, "{\"status\":true,\"message\":92.0}");
+        wallet.debit(loserId, new BigDecimal("8.00"), "GAME_ENTRY_STAKE", loserEscrow, null,
+                "Table entry", Map.of("ticketId", "rnd8841"));
+
+        ops.enqueue(200, "{\"status\":true,\"message\":192.0}");
+        wallet.debit(winnerId, new BigDecimal("8.00"), "GAME_ENTRY_STAKE", winnerEscrow, null,
+                "Table entry", Map.of("ticketId", "rnd8842"));
+
+        // Table starts with G_PTS_99
+        escrows.assignToTable(loserEscrow, "TBL_MM_99", "G_PTS_99");
+        escrows.assignToTable(winnerEscrow, "TBL_MM_99", "G_PTS_99");
+
+        // Loser drops for 20 pts -> loses Rs 2, gets Rs 6 unlost refund; Winner receives 8 + 1.70 = 9.70
+        ops.enqueue(200, "{\"status\":true,\"message\":98.0}");
+        ops.enqueue(200, "{\"status\":true,\"message\":201.7}");
+        final GameSettlementResult[] holder = new GameSettlementResult[1];
+        settlements.submit(
+                new SettlementService.Job("G_PTS_99", "TBL_MM_99", "POINTS_13", 8L, winnerId,
+                        Map.of(winnerId, 0, loserId, 20), List.of(winnerId, loserId), Map.of(), null),
+                new SettlementService.Listener() {
+                    @Override
+                    public void settled(GameSettlementResult result) {
+                        holder[0] = result;
+                    }
+
+                    @Override
+                    public void cancelled() {}
+                }
+        );
+
+        assertThat(holder[0]).isNotNull();
+        // calls: [0]=bal loser, [1]=bal winner, [2]=debit loser, [3]=debit winner, [4]=refund loser, [5]=win winner
+        var loserRefundBody = ops.calls.get(4).body();
+        assertThat(loserRefundBody.get("ttype").asInt()).isEqualTo(2);
+        assertThat(loserRefundBody.get("game_type").asText()).isEqualTo("refund");
+        assertThat(loserRefundBody.get("bet").decimalValue()).isEqualByComparingTo("6");
+        assertThat(loserRefundBody.get("win").decimalValue()).isEqualByComparingTo("0");
+        assertThat(loserRefundBody.get("tranid").asText()).isEqualTo("REFUND_G_PTS_99_" + loserId);
+        assertThat(loserRefundBody.get("roundid").asText()).isEqualTo("rnd8841");
+
+        var winnerCreditBody = ops.calls.get(5).body();
+        assertThat(winnerCreditBody.get("ttype").asInt()).isEqualTo(1);
+        assertThat(winnerCreditBody.get("game_type").asText()).isEqualTo("spin");
+        assertThat(winnerCreditBody.get("bet").decimalValue()).isEqualByComparingTo("0");
+        assertThat(winnerCreditBody.get("win").decimalValue()).isEqualByComparingTo("9.7");
+        assertThat(winnerCreditBody.get("roundid").asText()).isEqualTo("G_PTS_99");
     }
 }

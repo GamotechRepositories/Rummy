@@ -220,6 +220,85 @@ class HandEvaluatorTest {
         assertThat(HandEvaluator.shouldTakeMiddleDrop(hopelessHand(), null, rules, 140, 201, 8, 1)).isTrue();
     }
 
+    @Test
+    @DisplayName("should support Q-K-A gap, wild-joker scarcity, and multi-way triangle connector scoring")
+    void testAdvancedConnectorScoring() {
+        CardInstance queenS = card(Suit.SPADES, Rank.QUEEN, "QS");
+        CardInstance aceS = card(Suit.SPADES, Rank.ACE, "AS");
+        assertThat(HandEvaluator.calculateConnectorScore(queenS, List.of(queenS, aceS), null, List.of(), 2))
+                .isEqualTo(10);
+
+        // If wild joker is 5s, inside gap 4♥-6♥ relies on 5♥ wild joker (scarce discard -> weighted lower than natural)
+        CardInstance fourH = card(Suit.HEARTS, Rank.FOUR, "4H");
+        CardInstance sixH = card(Suit.HEARTS, Rank.SIX, "6H");
+        int naturalGap = HandEvaluator.calculateConnectorScore(fourH, List.of(fourH, sixH), null, List.of(), 2);
+        int wildGap = HandEvaluator.calculateConnectorScore(fourH, List.of(fourH, sixH), Card.of(Suit.CLUBS, Rank.FIVE), List.of(), 2);
+        assertThat(wildGap).isLessThan(naturalGap);
+
+        // Multi-way triangle card (7♥ with 8♥ + 7♠) beats isolated 7♥ + 7♠ pair
+        CardInstance sevenH = card(Suit.HEARTS, Rank.SEVEN, "7H");
+        CardInstance eightH = card(Suit.HEARTS, Rank.EIGHT, "8H");
+        CardInstance sevenS = card(Suit.SPADES, Rank.SEVEN, "7S");
+        int singlePair = HandEvaluator.calculateConnectorScore(sevenH, List.of(sevenH, sevenS), null);
+        int multiWay = HandEvaluator.calculateConnectorScore(sevenH, List.of(sevenH, eightH, sevenS), null);
+        assertThat(multiWay).isGreaterThan(singlePair);
+    }
+
+    @Test
+    @DisplayName("should allow Turn-1 First Drop only at crowded tables on bricked hands")
+    void testTurn1FirstDropRules() {
+        assertThat(HandEvaluator.shouldTakeFirstDrop(hopelessHand(), null, rules, 0, 0, 1)).isFalse();
+        assertThat(HandEvaluator.shouldTakeFirstDrop(hopelessHand(), null, rules, 0, 0, 4)).isTrue();
+        // Deals never first-drops
+        assertThat(HandEvaluator.shouldTakeFirstDrop(hopelessHand(), null, new com.rummy.engine.rules.DealsRummyRules(), 0, 0, 4))
+                .isFalse();
+    }
+
+    @Test
+    @DisplayName("should solve 22-card 21-Card Rummy winning declaration cleanly via TwentyOneCardBotSolver")
+    void testTwentyOneCardWinningDeclaration() {
+        var r21 = new com.rummy.engine.rules.TwentyOneCardRummyRules();
+        List<CardInstance> hand22 = List.of(
+                card(Suit.HEARTS, Rank.TWO, "p1_1"),
+                card(Suit.HEARTS, Rank.THREE, "p1_2"),
+                card(Suit.HEARTS, Rank.FOUR, "p1_3"),
+
+                card(Suit.CLUBS, Rank.SIX, "p2_1"),
+                card(Suit.CLUBS, Rank.SEVEN, "p2_2"),
+                card(Suit.CLUBS, Rank.EIGHT, "p2_3"),
+
+                // Tunnela (3 identical 9♠ from 3 decks) counts as 3rd pure sequence!
+                new CardInstance("t1", Card.of(Suit.SPADES, Rank.NINE), 1),
+                new CardInstance("t2", Card.of(Suit.SPADES, Rank.NINE), 2),
+                new CardInstance("t3", Card.of(Suit.SPADES, Rank.NINE), 3),
+
+                // Impure sequence: Q♦ + PJ + A♦
+                card(Suit.DIAMONDS, Rank.QUEEN, "i1"),
+                new CardInstance("pj1", Card.printedJoker(), 1),
+                card(Suit.DIAMONDS, Rank.ACE, "i2"),
+
+                // Two 3-card sets & 3-card pure
+                card(Suit.SPADES, Rank.KING, "s1_1"),
+                card(Suit.HEARTS, Rank.KING, "s1_2"),
+                card(Suit.DIAMONDS, Rank.KING, "s1_3"),
+
+                card(Suit.SPADES, Rank.FIVE, "s2_1"),
+                card(Suit.CLUBS, Rank.FIVE, "s2_2"),
+                card(Suit.DIAMONDS, Rank.FIVE, "s2_3"),
+
+                card(Suit.SPADES, Rank.TEN, "s3_1"),
+                card(Suit.CLUBS, Rank.TEN, "s3_2"),
+                card(Suit.DIAMONDS, Rank.TEN, "s3_3"),
+
+                card(Suit.DIAMONDS, Rank.FOUR, "FINISH_21")
+        );
+
+        Optional<HandEvaluator.EvaluationResult> win = HandEvaluator.findWinningDeclaration(hand22, null, r21);
+        assertThat(win).isPresent();
+        assertThat(win.get().isWinningDeclaration()).isTrue();
+        assertThat(win.get().finishCard().getInstanceId()).isEqualTo("FINISH_21");
+    }
+
     private static List<CardInstance> hopelessHand() {
         return List.of(
                 card(Suit.SPADES, Rank.KING, "1"),

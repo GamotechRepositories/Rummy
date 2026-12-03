@@ -251,4 +251,249 @@ class BotPlayerAgentTest {
         // Without pure sequence, bot should draw from closed deck rather than picking for a set
         assertThat(drawCmd.source()).isEqualTo(DrawSource.CLOSED_DECK);
     }
+
+    @Test
+    @DisplayName("Bot picks open card to reach 1-away even when raw point gain is under 8")
+    void testOneAwayOpenPickupBelowOldThreshold() {
+        BotPlayerAgent bot = new BotPlayerAgent("BOT_1", "Computer", BotDifficulty.HARD);
+        // 13 cards: 2 sequences (7 cards) + 3-card Set (10 cards) + [A♠, 2♠, 4♥] -> 1 card (3♠) puts hand at 12 melded + 1 card
+        List<CardInstance> hand13 = List.of(
+                card(Suit.HEARTS, Rank.FOUR, "p1_1"),
+                card(Suit.HEARTS, Rank.FIVE, "p1_2"),
+                card(Suit.HEARTS, Rank.SIX, "p1_3"),
+                card(Suit.HEARTS, Rank.SEVEN, "p1_4"),
+
+                card(Suit.CLUBS, Rank.NINE, "p2_1"),
+                card(Suit.CLUBS, Rank.TEN, "p2_2"),
+                card(Suit.CLUBS, Rank.JACK, "p2_3"),
+
+                card(Suit.SPADES, Rank.KING, "s1_1"),
+                card(Suit.HEARTS, Rank.KING, "s1_2"),
+                card(Suit.DIAMONDS, Rank.KING, "s1_3"),
+
+                card(Suit.SPADES, Rank.ACE, "w1"),
+                card(Suit.SPADES, Rank.TWO, "w2"),
+                card(Suit.HEARTS, Rank.THREE, "loose3")
+        );
+        CardInstance threeSpades = card(Suit.SPADES, Rank.THREE, "3S_OPEN");
+        PlayerGameView view = new PlayerGameView(
+                "T1", "G1", "BOT_1", GameStatus.IN_PROGRESS, 4L,
+                hand13, List.of(), threeSpades, null, 60,
+                "BOT_1", TurnPhase.AWAITING_DRAW, Instant.now().plusSeconds(30), true
+        );
+
+        GameCommand cmd = bot.decideAction(view, rules);
+        assertThat(cmd).isInstanceOf(DrawCommand.class);
+        assertThat(((DrawCommand) cmd).source()).isEqualTo(DrawSource.DISCARD_PILE);
+    }
+
+    @Test
+    @DisplayName("Bot prefers discarding a card that next downstream player explicitly passed on")
+    void testPassedCardSafeDiscard() {
+        BotPlayerAgent bot = new BotPlayerAgent("BOT_1", "Computer", BotDifficulty.HARD);
+        List<PlayerGameView.OpponentView> opponents = List.of(
+                new PlayerGameView.OpponentView("OPP_NEXT", "Next", 1, PlayerStatus.ACTIVE, 13, 0, 0, false, false, List.of(), 0L, null)
+        );
+        // Next player already picked 8♣ (making 9♣ dangerous!) and passed on 9♦ while open!
+        bot.recordOpponentPick("OPP_NEXT", Card.of(Suit.CLUBS, Rank.EIGHT));
+        bot.recordOpponentPass("OPP_NEXT", Card.of(Suit.DIAMONDS, Rank.NINE));
+
+        List<CardInstance> hand14 = List.of(
+                card(Suit.HEARTS, Rank.FOUR, "1"),
+                card(Suit.HEARTS, Rank.FIVE, "2"),
+                card(Suit.HEARTS, Rank.SIX, "3"),
+                card(Suit.CLUBS, Rank.TWO, "4"),
+                card(Suit.CLUBS, Rank.THREE, "5"),
+                card(Suit.CLUBS, Rank.FOUR, "6"),
+                card(Suit.SPADES, Rank.KING, "7"),
+                card(Suit.HEARTS, Rank.KING, "8"),
+                card(Suit.DIAMONDS, Rank.KING, "9"),
+                card(Suit.SPADES, Rank.THREE, "10"),
+                card(Suit.HEARTS, Rank.THREE, "11"),
+                card(Suit.DIAMONDS, Rank.THREE, "12"),
+                card(Suit.CLUBS, Rank.NINE, "9C_DANGER"),
+                card(Suit.DIAMONDS, Rank.NINE, "9D_PASSED")
+        );
+        PlayerGameView view = new PlayerGameView(
+                "T1", "G1", "BOT_1", GameStatus.IN_PROGRESS, 6L,
+                hand14, opponents, null, null, 60,
+                "BOT_1", TurnPhase.AWAITING_DISCARD, Instant.now().plusSeconds(30), true
+        );
+
+        GameCommand cmd = bot.decideAction(view, rules);
+        assertThat(cmd).isInstanceOf(DiscardCommand.class);
+        assertThat(((DiscardCommand) cmd).cardInstanceId()).isEqualTo("9D_PASSED");
+    }
+
+    @Test
+    @DisplayName("Bot ignores false connectors inside locked Pure Sequence and discards isolated loose card")
+    void testFreeCardOnlyConnectorLogic() {
+        BotPlayerAgent bot = new BotPlayerAgent("BOT_1", "Computer", BotDifficulty.HARD);
+        // Locked 11 melded cards: [5♣,6♣,7♣] Pure + [10♠,J♠,Q♠,K♠] Pure + [A♥,A♦,A♣,A♠] Set
+        // Loose 3 cards: 7♦ (shares rank ONLY with locked 7♣!) + [6♥, 8♥] (real open 7♥ gap wait!)
+        List<CardInstance> hand14 = List.of(
+                card(Suit.CLUBS, Rank.FIVE, "5C"),
+                card(Suit.CLUBS, Rank.SIX, "6C"),
+                card(Suit.CLUBS, Rank.SEVEN, "7C_LOCKED"),
+                card(Suit.SPADES, Rank.TEN, "10S"),
+                card(Suit.SPADES, Rank.JACK, "JS"),
+                card(Suit.SPADES, Rank.QUEEN, "QS"),
+                card(Suit.SPADES, Rank.KING, "KS"),
+                card(Suit.HEARTS, Rank.ACE, "AH"),
+                card(Suit.DIAMONDS, Rank.ACE, "AD"),
+                card(Suit.CLUBS, Rank.ACE, "AC"),
+                card(Suit.SPADES, Rank.ACE, "AS"),
+                card(Suit.DIAMONDS, Rank.SEVEN, "7D_FAKE_PAIR"),
+                card(Suit.HEARTS, Rank.SIX, "6H"),
+                card(Suit.HEARTS, Rank.EIGHT, "8H")
+        );
+        PlayerGameView view = new PlayerGameView(
+                "T1", "G1", "BOT_1", GameStatus.IN_PROGRESS, 3L,
+                hand14, List.of(), null, null, 70,
+                "BOT_1", TurnPhase.AWAITING_DISCARD, Instant.now().plusSeconds(30), true
+        );
+        GameCommand cmd = bot.decideAction(view, rules);
+        assertThat(cmd).isInstanceOf(DiscardCommand.class);
+        assertThat(((DiscardCommand) cmd).cardInstanceId()).isEqualTo("7D_FAKE_PAIR");
+    }
+
+    @Test
+    @DisplayName("Bot takes smart Turn-1 First Drop on crowded table when dealt a dead brick hand")
+    void testTurn1FirstDropAtCrowdedTable() {
+        BotPlayerAgent bot = new BotPlayerAgent("BOT_1", "Computer", BotDifficulty.HARD, neverHesitates());
+        List<PlayerGameView.OpponentView> fourOpponents = List.of(
+                new PlayerGameView.OpponentView("O1", "O1", 1, PlayerStatus.ACTIVE, 13, 0, 0, false, false, List.of(), 0L, null),
+                new PlayerGameView.OpponentView("O2", "O2", 2, PlayerStatus.ACTIVE, 13, 0, 0, false, false, List.of(), 0L, null),
+                new PlayerGameView.OpponentView("O3", "O3", 3, PlayerStatus.ACTIVE, 13, 0, 0, false, false, List.of(), 0L, null),
+                new PlayerGameView.OpponentView("O4", "O4", 4, PlayerStatus.ACTIVE, 13, 0, 0, false, false, List.of(), 0L, null)
+        );
+        List<CardInstance> dryHand = List.of(
+                card(Suit.SPADES, Rank.KING, "1"),
+                card(Suit.HEARTS, Rank.KING, "2"),
+                card(Suit.DIAMONDS, Rank.QUEEN, "3"),
+                card(Suit.CLUBS, Rank.JACK, "4"),
+                card(Suit.SPADES, Rank.TEN, "5"),
+                card(Suit.HEARTS, Rank.NINE, "6"),
+                card(Suit.DIAMONDS, Rank.EIGHT, "7"),
+                card(Suit.CLUBS, Rank.SEVEN, "8"),
+                card(Suit.SPADES, Rank.FOUR, "9"),
+                card(Suit.HEARTS, Rank.THREE, "10"),
+                card(Suit.DIAMONDS, Rank.TWO, "11"),
+                card(Suit.CLUBS, Rank.FIVE, "12"),
+                card(Suit.SPADES, Rank.ACE, "13")
+        );
+        PlayerGameView view = new PlayerGameView(
+                "T1", "G1", "BOT_1", GameStatus.IN_PROGRESS, 1L,
+                dryHand, fourOpponents, null, null, 80,
+                "BOT_1", TurnPhase.AWAITING_DRAW, Instant.now().plusSeconds(30), true,
+                null, List.of(), 0, PlayerStatus.ACTIVE, List.of(), 0,
+                "POINTS_13", 1, 0, 0, false, List.of(), List.of(), null, null, 0,
+                false, 0, 0, List.of(), 1, 0L, false, null, false
+        );
+
+        GameCommand cmd = bot.decideAction(view, rules);
+        assertThat(cmd).isInstanceOf(DropCommand.class);
+    }
+
+    @Test
+    @DisplayName("HARD bot declines 2-card open pair before forming a Pure Sequence to preserve closed-deck Joker outs")
+    void testPrePureConnectorOpenDeclinedToProtectClosedDeck() {
+        BotPlayerAgent bot = new BotPlayerAgent("BOT_1", "Computer", BotDifficulty.HARD);
+        // No pure sequence yet, holds 4♥ + dead K♠; open 5♥ only forms a 2-card pair, so closed deck stays superior
+        List<CardInstance> hand = List.of(
+                card(Suit.HEARTS, Rank.FOUR, "4H"),
+                card(Suit.SPADES, Rank.KING, "KS"),
+                card(Suit.CLUBS, Rank.NINE, "9C"),
+                card(Suit.DIAMONDS, Rank.SEVEN, "7D"),
+                card(Suit.SPADES, Rank.TWO, "2S"),
+                card(Suit.CLUBS, Rank.FIVE, "5C"),
+                card(Suit.DIAMONDS, Rank.NINE, "9D"),
+                card(Suit.SPADES, Rank.SIX, "6S"),
+                card(Suit.HEARTS, Rank.EIGHT, "8H"),
+                card(Suit.CLUBS, Rank.TWO, "2C"),
+                card(Suit.DIAMONDS, Rank.JACK, "JD"),
+                card(Suit.SPADES, Rank.TEN, "10S"),
+                card(Suit.CLUBS, Rank.SIX, "6C")
+        );
+        CardInstance openFiveH = card(Suit.HEARTS, Rank.FIVE, "OPEN_5H");
+        PlayerGameView view = new PlayerGameView(
+                "T1", "G1", "BOT_1", GameStatus.IN_PROGRESS, 2L,
+                hand, List.of(), openFiveH, null, 70,
+                "BOT_1", TurnPhase.AWAITING_DRAW, Instant.now().plusSeconds(30), true
+        );
+
+        GameCommand cmd = bot.decideAction(view, rules);
+        assertThat(cmd).isInstanceOf(DrawCommand.class);
+        assertThat(((DrawCommand) cmd).source()).isEqualTo(DrawSource.CLOSED_DECK);
+    }
+
+    @Test
+    @DisplayName("Bot rejects marginal non-meld 2-card open pickup (< 8 gain) to preserve closed-deck draws and hand secrecy")
+    void testPostPureNonMeldLowGainOpenDeclined() {
+        BotPlayerAgent bot = new BotPlayerAgent("BOT_1", "Computer", BotDifficulty.HARD);
+        // Already has [2♠,3♠,4♠] Pure + [6♥,7♥,8♥] Pure + [9♣,9♦,9♥] Set + [4♦, K♣, Q♠, J♦]
+        // Open 3♦ only forms a 2-card pair (gain = 10 - 3 = 7 < 8) without finishing a meld, so CLOSED_DECK is preferred!
+        List<CardInstance> hand = List.of(
+                card(Suit.SPADES, Rank.TWO, "1"),
+                card(Suit.SPADES, Rank.THREE, "2"),
+                card(Suit.SPADES, Rank.FOUR, "3"),
+                card(Suit.HEARTS, Rank.SIX, "4"),
+                card(Suit.HEARTS, Rank.SEVEN, "5"),
+                card(Suit.HEARTS, Rank.EIGHT, "6"),
+                card(Suit.CLUBS, Rank.NINE, "7"),
+                card(Suit.DIAMONDS, Rank.NINE, "8"),
+                card(Suit.HEARTS, Rank.NINE, "9"),
+                card(Suit.DIAMONDS, Rank.FOUR, "4D"),
+                card(Suit.CLUBS, Rank.KING, "KC"),
+                card(Suit.SPADES, Rank.QUEEN, "QS"),
+                card(Suit.DIAMONDS, Rank.JACK, "JD")
+        );
+        CardInstance openThreeD = card(Suit.DIAMONDS, Rank.THREE, "OPEN_3D");
+        PlayerGameView view = new PlayerGameView(
+                "T1", "G1", "BOT_1", GameStatus.IN_PROGRESS, 4L,
+                hand, List.of(), openThreeD, null, 38,
+                "BOT_1", TurnPhase.AWAITING_DRAW, Instant.now().plusSeconds(30), true
+        );
+
+        GameCommand cmd = bot.decideAction(view, rules);
+        assertThat(cmd).isInstanceOf(DrawCommand.class);
+        assertThat(((DrawCommand) cmd).source()).isEqualTo(DrawSource.CLOSED_DECK);
+    }
+
+    @Test
+    @DisplayName("Bot prefers discarding near card rejected by next player over fresh high card")
+    void testDownstreamRejectedCardSafetyPreference() {
+        BotPlayerAgent bot = new BotPlayerAgent("BOT_1", "Computer", BotDifficulty.HARD);
+        List<PlayerGameView.OpponentView> opponents = List.of(
+                new PlayerGameView.OpponentView("O_NEXT", "Next", 1, PlayerStatus.ACTIVE, 13, 0, 0, false, false, List.of(), 0L, null)
+        );
+        // Next player threw K♣ -> K♦ becomes safer than equally unmelded Q♠
+        bot.recordOpponentDiscard("O_NEXT", Card.of(Suit.CLUBS, Rank.KING));
+
+        List<CardInstance> hand14 = List.of(
+                card(Suit.SPADES, Rank.TWO, "1"),
+                card(Suit.SPADES, Rank.THREE, "2"),
+                card(Suit.SPADES, Rank.FOUR, "3"),
+                card(Suit.HEARTS, Rank.FIVE, "4"),
+                card(Suit.HEARTS, Rank.SIX, "5"),
+                card(Suit.HEARTS, Rank.SEVEN, "6"),
+                card(Suit.CLUBS, Rank.TEN, "7"),
+                card(Suit.DIAMONDS, Rank.TEN, "8"),
+                card(Suit.SPADES, Rank.TEN, "9"),
+                card(Suit.CLUBS, Rank.THREE, "10"),
+                card(Suit.DIAMONDS, Rank.THREE, "11"),
+                card(Suit.HEARTS, Rank.THREE, "12"),
+                card(Suit.SPADES, Rank.QUEEN, "QS_FRESH"),
+                card(Suit.DIAMONDS, Rank.KING, "KD_SAFE")
+        );
+        PlayerGameView view = new PlayerGameView(
+                "T1", "G1", "BOT_1", GameStatus.IN_PROGRESS, 3L,
+                hand14, opponents, null, null, 20,
+                "BOT_1", TurnPhase.AWAITING_DISCARD, Instant.now().plusSeconds(30), true
+        );
+
+        GameCommand cmd = bot.decideAction(view, rules);
+        assertThat(cmd).isInstanceOf(DiscardCommand.class);
+        assertThat(((DiscardCommand) cmd).cardInstanceId()).isEqualTo("KD_SAFE");
+    }
 }

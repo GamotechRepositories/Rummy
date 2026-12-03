@@ -65,6 +65,7 @@ public class StakeEscrowService {
         this.mongo = mongo;
         this.wallet = Objects.requireNonNull(wallet);
         this.cluster = Objects.requireNonNull(cluster);
+        this.wallet.setEscrowIdsLookup(this::escrowIdsByPlayer);
     }
 
     @Autowired(required = false)
@@ -281,6 +282,31 @@ public class StakeEscrowService {
                 new Update().set("status", Status.SETTLED.name()).set("updatedAt", now)
                         .set("closedAt", now).set("expireAt", now.plus(RETENTION)),
                 StakeEscrowDocument.class);
+    }
+
+    /** Returns the initial entry escrow id per player for {@code gameId} so settlement refunds share the debit roundid. */
+    public Map<String, String> escrowIdsByPlayer(String gameId) {
+        if (gameId == null || gameId.isBlank()) {
+            return Map.of();
+        }
+        List<StakeEscrowDocument> docs;
+        if (mongo == null) {
+            synchronized (memory) {
+                docs = memory.values().stream()
+                        .filter(d -> gameId.equals(d.getGameId()))
+                        .toList();
+            }
+        } else {
+            docs = mongo.find(Query.query(Criteria.where("gameId").is(gameId)), StakeEscrowDocument.class);
+        }
+        Map<String, String> byPlayer = new java.util.HashMap<>();
+        for (StakeEscrowDocument d : docs) {
+            if (d.getPlayerId() == null || d.getId() == null || d.getId().startsWith(REJOIN_FEE_PREFIX)) {
+                continue;
+            }
+            byPlayer.putIfAbsent(d.getPlayerId(), d.getId());
+        }
+        return byPlayer;
     }
 
     /**

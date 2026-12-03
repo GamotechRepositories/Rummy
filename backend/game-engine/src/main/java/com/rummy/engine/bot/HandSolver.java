@@ -26,14 +26,19 @@ final class HandSolver {
     private static final int INFEASIBLE = Integer.MAX_VALUE / 4;
     private static final byte INVALID = 0, SET = 1, IMPURE = 2, PURE = 3;
 
+    /** Full solution summary for a sub-hand bitmask. */
+    record Solution(int cost, int freeMask, int unmeldedCount, boolean hasPure, boolean hasTwoSequences) {}
+
     private final List<CardInstance> cards;
     private final int full;
     private final int[] cardPoints;
     /** Valid melds grouped by their lowest card, so each search step only tries melds it can start with. */
     private final int[][] meldsByLowest;
     private final byte[][] meldTypesByLowest;
-    /** Memoised {@link #cost} plus one, so the zeroed array needs no filling. */
+    /** Memoised packed {@code (cost << 5) | unmeldedCount} plus one, so zeroed array needs no filling. */
     private final int[] costMemo;
+    /** Choice index at each memo state: {@code -1} drops {@code low} as unmelded; {@code >= 0} selects meld {@code k}. */
+    private final short[] bestActionMemo;
     private byte[] declareMemo;
 
     static boolean fits(List<CardInstance> hand) {
@@ -106,6 +111,7 @@ final class HandSolver {
             }
         }
         this.costMemo = new int[(full + 1) * 6];
+        this.bestActionMemo = new short[(full + 1) * 6];
     }
 
     private static void addSubmasks(int group, Set<Integer> out) {
@@ -137,19 +143,62 @@ final class HandSolver {
      * arrangement still lacks a pure sequence or a second sequence. Lower is better; 0 means declarable.
      */
     int cost(int mask) {
-        return cost(mask, 0, 0);
+        return solvePacked(mask, 0, 0) >>> 5;
     }
 
-    private int cost(int mask, int pure, int sequences) {
+    /**
+     * Solves {@code mask} and returns both minimum cost and the bitmask of unmelded (free) cards
+     * so connector heuristics avoid double-counting cards locked inside valid melds.
+     */
+    Solution solve(int mask) {
+        int packed = solvePacked(mask, 0, 0);
+        int cost = packed >>> 5;
+        int freeMask = 0;
+        int curMask = mask;
+        int pure = 0;
+        int sequences = 0;
+        while (curMask != 0) {
+            int key = curMask * 6 + pure * 3 + sequences;
+            short action = bestActionMemo[key];
+            int low = Integer.numberOfTrailingZeros(curMask);
+            if (action < 0) {
+                freeMask |= 1 << low;
+                curMask ^= 1 << low;
+            } else {
+                int meld = meldsByLowest[low][action];
+                byte t = meldTypesByLowest[low][action];
+                if (t == PURE) pure = 1;
+                if (t >= IMPURE) sequences = Math.min(2, sequences + 1);
+                curMask ^= meld;
+            }
+        }
+        return new Solution(cost, freeMask, packed & 31, pure == 1, sequences >= 2);
+    }
+
+    List<CardInstance> cardsInMask(int subMask) {
+        List<CardInstance> out = new ArrayList<>(Integer.bitCount(subMask));
+        for (int m = subMask; m != 0; m &= m - 1) {
+            out.add(cards.get(Integer.numberOfTrailingZeros(m)));
+        }
+        return out;
+    }
+
+    private int solvePacked(int mask, int pure, int sequences) {
         if (mask == 0) {
-            return (pure == 1 ? 0 : NO_PURE_COST) + (sequences >= 2 ? 0 : NO_SECOND_SEQUENCE_COST);
+            int penalty = (pure == 1 ? 0 : NO_PURE_COST) + (sequences >= 2 ? 0 : NO_SECOND_SEQUENCE_COST);
+            return penalty << 5;
         }
         int key = mask * 6 + pure * 3 + sequences;
         if (costMemo[key] > 0) {
             return costMemo[key] - 1;
         }
         int low = Integer.numberOfTrailingZeros(mask);
-        int best = cardPoints[low] + cost(mask ^ (1 << low), pure, sequences);
+        int rest = solvePacked(mask ^ (1 << low), pure, sequences);
+        int bestCost = cardPoints[low] + (rest >>> 5);
+        int bestUnmelded = 1 + (rest & 31);
+        int bestPacked = (bestCost << 5) | Math.min(31, bestUnmelded);
+        short bestAction = -1;
+
         int[] melds = meldsByLowest[low];
         byte[] types = meldTypesByLowest[low];
         for (int k = 0; k < melds.length; k++) {
@@ -158,10 +207,15 @@ final class HandSolver {
                 continue;
             }
             byte t = types[k];
-            best = Math.min(best, cost(mask ^ meld, t == PURE ? 1 : pure, t >= IMPURE ? Math.min(2, sequences + 1) : sequences));
+            int nextPacked = solvePacked(mask ^ meld, t == PURE ? 1 : pure, t >= IMPURE ? Math.min(2, sequences + 1) : sequences);
+            if (nextPacked < bestPacked) {
+                bestPacked = nextPacked;
+                bestAction = (short) k;
+            }
         }
-        costMemo[key] = best + 1;
-        return best;
+        costMemo[key] = bestPacked + 1;
+        bestActionMemo[key] = bestAction;
+        return bestPacked;
     }
 
     /**

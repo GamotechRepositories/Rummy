@@ -66,6 +66,7 @@ public class WalletService {
     private OperatorWalletClient operatorWallet;
     private OperatorWalletOutbox outbox;
     private com.rummy.gameservice.matchmaking.BotBudgetService botBudgetService;
+    private volatile java.util.function.Function<String, Map<String, String>> escrowIdsLookup;
 
     @Autowired(required = false)
     private OperationsWalletClient operationsClient;
@@ -135,6 +136,10 @@ public class WalletService {
     @Autowired(required = false)
     public void setOperatorLaunches(com.rummy.gameservice.operator.OperatorLaunchService operatorLaunches) {
         this.operatorLaunches = operatorLaunches;
+    }
+
+    public void setEscrowIdsLookup(java.util.function.Function<String, Map<String, String>> escrowIdsLookup) {
+        this.escrowIdsLookup = escrowIdsLookup;
     }
 
     /** Players launched by an operator are paid through the operator's wallet API. */
@@ -528,7 +533,8 @@ public class WalletService {
         account.syncTotalBalance();
     }
 
-    private static final Set<String> ABORT_REFUND_TYPES = Set.of(
+    private static final Set<String> REFUND_TYPES = Set.of(
+            "GAME_REFUND",
             "GAME_ABORT_REFUND",
             "GAME_CRASH_REFUND",
             "GAME_ENTRY_REFUND",
@@ -548,8 +554,9 @@ public class WalletService {
      * For Operations (2052 {@code /api/v1/wallet/credit-transfer}):
      * <ul>
      *   <li>Stakes/debits send {@code ttype=1, game_type="spin", bet=amount, win=0} with retry on transient ERR-0020/0021.</li>
-     *   <li>Wins/partial points refunds send {@code ttype=1, bet=0, win=amount}.</li>
-     *   <li>Aborted/crashed/cancelled refunds send {@code ttype=2, game_type="refund", bet=amount, win=0}.</li>
+     *   <li>Wins/tournament prizes send {@code ttype=1, bet=0, win=amount}.</li>
+     *   <li>Partial points refunds ({@code GAME_REFUND}) and aborted/crashed/cancelled refunds send
+     *       {@code ttype=2, game_type="refund", bet=amount, win=0} with the original debit {@code roundid}.</li>
      *   <li>Failed credits/refunds are queued in {@link OperatorWalletOutbox} with the exact same {@code tranid}.</li>
      * </ul>
      */
@@ -720,17 +727,17 @@ public class WalletService {
                     new OperatorWalletClient.Reply(OperatorWalletClient.Status.OK, reply.balance()));
         }
 
-        boolean isAbortRefund = type != null && ABORT_REFUND_TYPES.contains(type.toUpperCase(Locale.ROOT));
-        int ttype = isAbortRefund ? OperationsWalletClient.TTYPE_REFUND : OperationsWalletClient.TTYPE_PLAY;
-        String gameType = isAbortRefund
+        boolean isRefund = type != null && REFUND_TYPES.contains(type.toUpperCase(Locale.ROOT));
+        int ttype = isRefund ? OperationsWalletClient.TTYPE_REFUND : OperationsWalletClient.TTYPE_PLAY;
+        String gameType = isRefund
                 ? OperationsWalletClient.GAME_TYPE_REFUND
                 : ("TOURNAMENT_PRIZE".equalsIgnoreCase(type)
                     ? OperationsWalletClient.GAME_TYPE_BONUS
                     : OperationsWalletClient.GAME_TYPE_SPIN);
-        BigDecimal bet = isAbortRefund ? amount : BigDecimal.ZERO;
-        BigDecimal win = isAbortRefund ? BigDecimal.ZERO : amount;
-        String roundId = isAbortRefund
-                ? resolveRefundRoundId(gameId, key, meta)
+        BigDecimal bet = isRefund ? amount : BigDecimal.ZERO;
+        BigDecimal win = isRefund ? BigDecimal.ZERO : amount;
+        String roundId = isRefund
+                ? resolveRefundRoundId(player.playerId(), gameId, key, meta)
                 : resolveRoundId(gameId, key, meta);
 
         try {
@@ -781,19 +788,51 @@ public class WalletService {
         return key;
     }
 
-    private String resolveRefundRoundId(String gameId, String key, Map<String, Object> meta) {
+    private String resolveRefundRoundId(String playerId, String gameId, String key, Map<String, Object> meta) {
         if (meta != null && meta.get("escrowId") != null) {
             Optional<WalletTransactionDocument> orig = findTransaction(String.valueOf(meta.get("escrowId")));
             if (orig.isPresent()) {
-                if (orig.get().getMetadata() != null && orig.get().getMetadata().get("debitRoundId") != null) {
-                    return String.valueOf(orig.get().getMetadata().get("debitRoundId"));
+                String debitRound = extractDebitRoundId(orig.get());
+                if (debitRound != null) {
+                    return debitRound;
                 }
-                if (orig.get().getGameId() != null && !orig.get().getGameId().isBlank()) {
-                    return orig.get().getGameId();
+            }
+        }
+        if (playerId != null && gameId != null && !gameId.isBlank()) {
+            for (WalletTransactionDocument tx : findTransactionsByGameId(gameId)) {
+                if (playerId.equals(tx.getPlayerId())) {
+                    String debitRound = extractDebitRoundId(tx);
+                    if (debitRound != null && tx.getMetadata() != null && tx.getMetadata().containsKey("debitRoundId")) {
+                        return debitRound;
+                    }
                 }
             }
         }
         return resolveRoundId(gameId, key, meta);
+    }
+
+    private static String extractDebitRoundId(WalletTransactionDocument orig) {
+        if (orig.getMetadata() != null && orig.getMetadata().get("debitRoundId") != null) {
+            String r = String.valueOf(orig.getMetadata().get("debitRoundId")).trim();
+            if (!r.isEmpty()) return r;
+        }
+        if (orig.getGameId() != null && !orig.getGameId().isBlank()) {
+            return orig.getGameId();
+        }
+        return null;
+    }
+
+    private List<WalletTransactionDocument> findTransactionsByGameId(String gameId) {
+        if (!isPersistent()) {
+            List<WalletTransactionDocument> matches = new ArrayList<>();
+            for (WalletTransactionDocument tx : memoryTransactions.values()) {
+                if (gameId.equals(tx.getGameId())) {
+                    matches.add(tx);
+                }
+            }
+            return matches;
+        }
+        return transactionRepository.findByGameId(gameId);
     }
 
     /** Updates the last known operator balance of a player (best effort). */
@@ -926,6 +965,7 @@ public class WalletService {
         // 21-Card Indian Rummy cap is 120 penalty points (30 first drop, 60 middle drop); 13-Card is 80 penalty points
         int maxPenaltyCap = isRummy21 ? 120 : 80;
 
+        Map<String, String> escrowIdsByPlayer = escrowIdsLookup != null ? escrowIdsLookup.apply(gameId) : Map.of();
         Map<String, GameSettlementResult.PlayerSettlementDetail> details = new LinkedHashMap<>();
         List<String> failedPayouts = new ArrayList<>();
         BigDecimal totalGrossPot = BigDecimal.ZERO;
@@ -955,10 +995,19 @@ public class WalletService {
                     if (refund.compareTo(BigDecimal.ZERO) > 0) {
                         // If human player dropped early, refund their unlost stake
                         String refundKey = "REFUND_" + gameId + "_" + pId;
+                        Map<String, Object> refundMeta = new HashMap<>();
+                        refundMeta.put("gameId", gameId);
+                        refundMeta.put("penalty", penalty);
+                        refundMeta.put("refund", refund);
+                        refundMeta.put("variant", rId);
+                        String escrowId = escrowIdsByPlayer != null ? escrowIdsByPlayer.get(pId) : null;
+                        if (escrowId != null && !escrowId.isBlank()) {
+                            refundMeta.put("escrowId", escrowId);
+                        }
                         try {
                             credit(pId, refund, "GAME_REFUND", refundKey, gameId,
                                     "Unlost stake refund (" + penalty + " pts) for " + gameId + " (" + rId + ")",
-                                    Map.of("gameId", gameId, "penalty", penalty, "refund", refund, "variant", rId));
+                                    refundMeta);
                         } catch (Exception e) {
                             log.error("[Wallet] Failed to credit refund {} to {} for gameId={}: {}",
                                     refund, pId, gameId, e.getMessage());
