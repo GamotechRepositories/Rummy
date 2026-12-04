@@ -184,4 +184,28 @@ class MatchmakingServiceTest {
         assertThat(cancelled).isTrue();
         assertThat(ticket.getStatus()).isEqualTo(MatchmakingTicket.Status.CANCELLED);
     }
+
+    @Test
+    @DisplayName("fastMatch deals quickly even with long production lobby dealDelay")
+    void fastMatchDealsQuickly() throws InterruptedException {
+        MatchmakingService prodTimingService = new MatchmakingService(
+                tableManager, routingRegistry, presenceService,
+                15_000L, 45_000L, 5_000L, 2_000L, 15_000L
+        );
+        try {
+            MatchmakingRequest req = new MatchmakingRequest("USR_FAST", "FastPlayer", "INDIAN_POINTS", 100, 6, true);
+            req.setFastMatch(true);
+            MatchmakingTicket ticket = prodTimingService.enqueue(req);
+
+            TableActor table = tableManager.getTable(ticket.getMatchedTableId()).orElseThrow();
+            seatHuman(table, "USR_FAST", "FastPlayer");
+            waitUntil(() -> table.countBots() == 5, 1600);
+            assertThat(table.countBots()).isEqualTo(5);
+
+            waitUntil(() -> table.getState().getStatus() == GameStatus.IN_PROGRESS, 2400);
+            assertThat(table.getState().getStatus()).isEqualTo(GameStatus.IN_PROGRESS);
+        } finally {
+            prodTimingService.shutdown();
+        }
+    }
 }

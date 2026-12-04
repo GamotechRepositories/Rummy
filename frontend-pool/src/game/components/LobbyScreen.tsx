@@ -153,6 +153,8 @@ export const LobbyScreen: React.FC = () => {
     closeUrl,
     setLaunchMeta,
     setSessionInvalidInfo,
+    insufficientBalanceInfo,
+    setInsufficientBalanceInfo,
   } = useGameStore();
 
   const [localName, setLocalName] = useState(displayName);
@@ -1392,8 +1394,11 @@ export const LobbyScreen: React.FC = () => {
 
       {/* Insufficient Balance Modal */}
       <InsufficientBalanceModal
-        info={insufficientBalance}
-        onClose={() => setInsufficientBalance(null)}
+        info={insufficientBalance ?? insufficientBalanceInfo}
+        onClose={() => {
+          setInsufficientBalance(null);
+          setInsufficientBalanceInfo(null);
+        }}
       />
 
       {/* Slide-out Header Hamburger Menu */}

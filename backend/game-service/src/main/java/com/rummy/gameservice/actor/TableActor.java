@@ -97,6 +97,8 @@ public final class TableActor {
     private boolean tournamentFastStartArmed;
     private int effectiveTotalDeals;
     private final Set<String> voluntaryAbandoners = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Set<String> readyAfterDropPlayers = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private boolean fastForwarding;
     private ScheduledFuture<?> abandonedBotsFuture;
 
     /** Pool break between deals: long enough to rejoin or ask for a split. */
@@ -600,7 +602,9 @@ public final class TableActor {
 
         // 1. Broadcast individual game events, persist, and stream to Kafka
         for (GameEvent event : result.events()) {
-            broadcastMessage(WsServerMessage.of("GAME_EVENT", requestId, tableId, event.sequence(), event));
+            if (!fastForwarding) {
+                broadcastMessage(WsServerMessage.of("GAME_EVENT", requestId, tableId, event.sequence(), event));
+            }
             if (eventProducer != null) {
                 eventProducer.publishGameEvent(state.getGameId(), event);
             }
@@ -638,40 +642,44 @@ public final class TableActor {
                 if (turnTimeoutFuture != null && !turnTimeoutFuture.isDone()) {
                     turnTimeoutFuture.cancel(false);
                 }
-                long delaySeconds = Math.max(1, showdownEvent.showdownDeadline().getEpochSecond() - Instant.now().getEpochSecond());
-                showdownTimeoutFuture = scheduler.schedule(() -> {
-                    synchronized (this) {
-                        if (state.getStatus() == GameStatus.SHOWDOWN) {
-                            log.info("[TableActor:{}] Showdown timed out", tableId);
-                            ShowdownTimeoutCommand timeoutCmd = new ShowdownTimeoutCommand(UUID.randomUUID().toString(),
-                                    state.getGameId(), Instant.now());
-                            processCommand(timeoutCmd, "SYSTEM_SHOWDOWN_TIMEOUT");
-                        }
-                    }
-                }, delaySeconds, TimeUnit.SECONDS);
-
-                // Bots submit their meld for showdown
-                for (PlayerState p : state.getPlayers()) {
-                    if (p.isBot() && p.getStatus() == PlayerStatus.ACTIVE && !p.getPlayerId().equals(showdownEvent.winnerId())) {
-                        scheduler.schedule(() -> {
-                            synchronized(this) {
-                                if (state.getStatus() == GameStatus.SHOWDOWN) {
-                                    com.rummy.engine.bot.HandEvaluator.EvaluationResult eval = com.rummy.engine.bot.HandEvaluator.evaluateDeadwood(
-                                            state.requirePlayer(p.getPlayerId()).getHandSnapshot(), state.getCutJoker().getCard());
-                                    List<com.rummy.engine.rules.CardGroup> submitGroups = new ArrayList<>(eval.meldedGroups());
-                                    if (!eval.deadwoodCards().isEmpty()) {
-                                        submitGroups.add(com.rummy.engine.rules.CardGroup.of(eval.deadwoodCards()));
-                                    }
-                                    SubmitMeldCommand submitCmd = new SubmitMeldCommand(UUID.randomUUID().toString(),
-                                            state.getGameId(), p.getPlayerId(), submitGroups, Instant.now());
-                                    processCommand(submitCmd, "BOT_SUBMIT_MELD");
-                                }
+                if (!fastForwarding) {
+                    long delaySeconds = Math.max(1, showdownEvent.showdownDeadline().getEpochSecond() - Instant.now().getEpochSecond());
+                    showdownTimeoutFuture = scheduler.schedule(() -> {
+                        synchronized (this) {
+                            if (state.getStatus() == GameStatus.SHOWDOWN) {
+                                log.info("[TableActor:{}] Showdown timed out", tableId);
+                                ShowdownTimeoutCommand timeoutCmd = new ShowdownTimeoutCommand(UUID.randomUUID().toString(),
+                                        state.getGameId(), Instant.now());
+                                processCommand(timeoutCmd, "SYSTEM_SHOWDOWN_TIMEOUT");
                             }
-                        }, 2 + new java.util.Random().nextInt(3), TimeUnit.SECONDS);
+                        }
+                    }, delaySeconds, TimeUnit.SECONDS);
+
+                    // Bots submit their meld for showdown
+                    for (PlayerState p : state.getPlayers()) {
+                        if (p.isBot() && p.getStatus() == PlayerStatus.ACTIVE && !p.getPlayerId().equals(showdownEvent.winnerId())) {
+                            scheduler.schedule(() -> {
+                                synchronized(this) {
+                                    if (state.getStatus() == GameStatus.SHOWDOWN) {
+                                        Card cutCard = state.getCutJoker() != null ? state.getCutJoker().getCard() : null;
+                                        com.rummy.engine.bot.HandEvaluator.EvaluationResult eval = com.rummy.engine.bot.HandEvaluator.evaluateDeadwood(
+                                                state.requirePlayer(p.getPlayerId()).getHandSnapshot(), cutCard);
+                                        List<com.rummy.engine.rules.CardGroup> submitGroups = new ArrayList<>(eval.meldedGroups());
+                                        if (!eval.deadwoodCards().isEmpty()) {
+                                            submitGroups.add(com.rummy.engine.rules.CardGroup.of(eval.deadwoodCards()));
+                                        }
+                                        SubmitMeldCommand submitCmd = new SubmitMeldCommand(UUID.randomUUID().toString(),
+                                                state.getGameId(), p.getPlayerId(), submitGroups, Instant.now());
+                                        processCommand(submitCmd, "BOT_SUBMIT_MELD");
+                                    }
+                                }
+                            }, 2 + new java.util.Random().nextInt(3), TimeUnit.SECONDS);
+                        }
                     }
                 }
             }
             if (event instanceof com.rummy.engine.event.GameStartedEvent) {
+                readyAfterDropPlayers.clear();
                 for (BotPlayerAgent botAgent : botAgents.values()) {
                     botAgent.resetDealMemory();
                 }
@@ -970,6 +978,10 @@ public final class TableActor {
                     }
                 }
             }
+        }
+
+        if (fastForwarding) {
+            return result;
         }
 
         // 2. Broadcast private, sanitized PlayerGameViews to all connected human players
@@ -1899,6 +1911,126 @@ public final class TableActor {
         }
         concludeIfLastSurvivorBetweenDeals();
         refreshHumanViews();
+    }
+
+    /**
+     * Handles a dropped human's request to start immediately: if only AI bots remain active in the
+     * live hand, fast-forwards the bots' turns so the score window opens right away; otherwise arms
+     * next-game readiness while active humans finish.
+     */
+    public synchronized void handleStartAfterDrop(String playerId, String reqId) {
+        if (destroyed) {
+            return;
+        }
+        if (frozen) {
+            sendErrorToPlayer(playerId, "TABLE_RECOVERING", "Your game is moving to another server; try again in a moment.", reqId);
+            return;
+        }
+        var playerOpt = state.getPlayer(playerId);
+        if (playerOpt.isEmpty() || playerOpt.get().getStatus() != PlayerStatus.DROPPED) {
+            refreshHumanViews();
+            return;
+        }
+        readyAfterDropPlayers.add(playerId);
+        if (state.getStatus() == GameStatus.IN_PROGRESS && countActiveHumans() == 0) {
+            fastForwardBotsHand(reqId);
+            return;
+        }
+        WebSocketSession session = sessions.get(playerId);
+        if (session != null && session.isOpen()) {
+            try {
+                WsServerMessage msg = WsServerMessage.of(
+                        "START_AFTER_DROP_QUEUED",
+                        reqId,
+                        tableId,
+                        state.getSequence(),
+                        Map.of("playerId", playerId, "waitingForHumans", true)
+                );
+                SessionOutbox.send(session, objectMapper.writeValueAsString(msg));
+            } catch (IOException ignored) {
+                // Ignore transient send failure
+            }
+        }
+    }
+
+    private void fastForwardBotsHand(String reqId) {
+        if (destroyed || frozen || state.getStatus() != GameStatus.IN_PROGRESS || countActiveHumans() > 0) {
+            return;
+        }
+        if (botTurnFuture != null && !botTurnFuture.isDone()) {
+            botTurnFuture.cancel(false);
+        }
+        if (turnTimeoutFuture != null && !turnTimeoutFuture.isDone()) {
+            turnTimeoutFuture.cancel(false);
+        }
+        cancelAbandonedBotsWindDown();
+
+        boolean prevFastForward = this.fastForwarding;
+        this.fastForwarding = true;
+        try {
+            int steps = 0;
+            long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(250);
+            while (state.getStatus() == GameStatus.IN_PROGRESS
+                    && countActiveHumans() == 0
+                    && countActiveBots() >= 2
+                    && steps++ < 60
+                    && System.nanoTime() < deadlineNanos) {
+                TurnState turn = state.getTurnState();
+                if (turn == null) {
+                    break;
+                }
+                BotPlayerAgent bot = botAgents.get(turn.getCurrentPlayerId());
+                if (bot == null) {
+                    break;
+                }
+                PlayerGameView botView = PlayerGameView.from(state, bot.getPlayerId());
+                GameCommand botAction = bot.decideAction(botView, rules);
+                EngineResult res = processCommand(botAction, "BOT_FAST_" + (reqId != null ? reqId : "AUTO"));
+                if (!res.isSuccess()) {
+                    break;
+                }
+            }
+            if (state.getStatus() == GameStatus.IN_PROGRESS && countActiveHumans() == 0 && countActiveBots() >= 2) {
+                windDownAbandonedBotsMatch(reqId);
+            }
+            if (state.getStatus() == GameStatus.SHOWDOWN && countActiveHumans() == 0) {
+                String winnerId = state.getWinnerPlayerId();
+                Card cutCard = state.getCutJoker() != null ? state.getCutJoker().getCard() : null;
+                for (PlayerState p : new ArrayList<>(state.getPlayers())) {
+                    if (state.getStatus() != GameStatus.SHOWDOWN) {
+                        break;
+                    }
+                    if (p.isBot() && p.getStatus() == PlayerStatus.ACTIVE && !p.getPlayerId().equals(winnerId)
+                            && !state.getSubmittedMelds().containsKey(p.getPlayerId())) {
+                        com.rummy.engine.bot.HandEvaluator.EvaluationResult eval =
+                                com.rummy.engine.bot.HandEvaluator.evaluateDeadwood(p.getHandSnapshot(), cutCard);
+                        List<com.rummy.engine.rules.CardGroup> submitGroups = new ArrayList<>(eval.meldedGroups());
+                        if (!eval.deadwoodCards().isEmpty()) {
+                            submitGroups.add(com.rummy.engine.rules.CardGroup.of(eval.deadwoodCards()));
+                        }
+                        processCommand(new SubmitMeldCommand(
+                                UUID.randomUUID().toString(),
+                                state.getGameId(),
+                                p.getPlayerId(),
+                                submitGroups,
+                                Instant.now()
+                        ), "BOT_FAST_SUBMIT");
+                    }
+                }
+                if (state.getStatus() == GameStatus.SHOWDOWN && countActiveHumans() == 0) {
+                    processCommand(new ShowdownTimeoutCommand(
+                            UUID.randomUUID().toString(),
+                            state.getGameId(),
+                            Instant.now()
+                    ), "BOT_FAST_SHOWDOWN_FINISH");
+                }
+            }
+        } finally {
+            this.fastForwarding = prevFastForward;
+            refreshHumanViews();
+            resetTurnTimer();
+            triggerBotTurnIfApplicable();
+        }
     }
 
     private boolean allRemainingShowdownOpponentsDone() {

@@ -5,6 +5,7 @@ import {
   autoMergeDrawnCards,
   buildSmartSortedGroups,
   orderGroupsValidLeft,
+  preferOptimalGrouping,
   sortMeldCards,
 } from '../rules/autoMeld';
 import {
@@ -20,6 +21,7 @@ import {
 } from '../utils/sessionResume';
 import { persistAvatarId, readOrCreateAvatarId } from '../utils/avatarUtils';
 import { getCloseUrl, getCurrencyCode, getLangCode, type SessionInvalidDetail } from '../utils/authClient';
+import type { InsufficientBalanceInfo } from '../components/InsufficientBalanceModal';
 
 export interface DrawVisualStage {
   cardId: string;
@@ -65,6 +67,9 @@ interface GameStoreState {
   pendingDiscardOverlay: { cardId: string; prevTopDiscard: CardInstance | null } | null;
   autoSequenceEnabled: boolean;
   drawStage: DrawVisualStage | null;
+  startAfterDropQueued: boolean;
+  tableTransitionMessage: string | null;
+  insufficientBalanceInfo: InsufficientBalanceInfo | null;
 
   // Actions
   setWalletBalance: (balance: number | null) => void;
@@ -100,6 +105,9 @@ interface GameStoreState {
   setDeclareModalOpen: (open: boolean) => void;
   setErrorMessage: (msg: string | null) => void;
   setLastEventMessage: (msg: string | null) => void;
+  setStartAfterDropQueued: (queued: boolean) => void;
+  setTableTransitionMessage: (msg: string | null) => void;
+  setInsufficientBalanceInfo: (info: InsufficientBalanceInfo | null) => void;
 }
 
 const AUTO_SEQUENCE_KEY = 'rummy_auto_sequence';
@@ -173,9 +181,11 @@ function organizeHandIntoGroups(
 
   const newGroups: VisualCardGroup[] = [];
   const claimed = new Set<string>();
+  let existingCardCount = 0;
 
   // Preserve existing user groups where possible
   for (const g of existingGroups) {
+    existingCardCount += g.cards.length;
     const validCards: CardInstance[] = [];
     for (const c of g.cards) {
       if (handMap.has(c.instanceId)) {
@@ -230,8 +240,13 @@ function organizeHandIntoGroups(
     }
   }
 
+  const hadRemovedCards = existingCardCount > claimed.size;
   return newGroups.length > 0
-    ? (autoSequenceEnabled ? orderGroupsValidLeft(newGroups) : newGroups)
+    ? (autoSequenceEnabled
+        ? (hadRemovedCards
+            ? preferOptimalGrouping(newGroups, wildJoker, rulesetId)
+            : orderGroupsValidLeft(newGroups))
+        : newGroups)
     : [
         {
           id: 'grp_default',
@@ -307,6 +322,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   pendingDiscardOverlay: null,
   autoSequenceEnabled: readAutoSequencePref(),
   drawStage: null,
+  startAfterDropQueued: false,
+  tableTransitionMessage: null,
+  insufficientBalanceInfo: null,
 
   setWalletBalance: (balance) => set({ walletBalance: balance }),
   setSimulatedLandscape: (enabled) =>
@@ -384,6 +402,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       errorMessage: null,
       lastEventMessage: null,
       lastKnownHand: [],
+      startAfterDropQueued: false,
     });
   },
 
@@ -448,6 +467,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       errorMessage: null,
       lastEventMessage: null,
       lastKnownHand: [],
+      startAfterDropQueued: false,
+      tableTransitionMessage: null,
     });
   },
 
@@ -610,6 +631,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       pendingDiscardOverlay: isNewDealOrGame || view.gameStatus !== 'IN_PROGRESS' ? null : get().pendingDiscardOverlay,
       drawStage: resolvedDrawStage,
       resumePending: false,
+      tableTransitionMessage: null,
+      startAfterDropQueued:
+        !isNewDealOrGame && normalizedView.gameStatus === 'IN_PROGRESS' && viewerDropped
+          ? get().startAfterDropQueued
+          : false,
     });
   },
 
@@ -800,6 +826,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   setDeclareModalOpen: (open) => set({ isDeclareModalOpen: open }),
   setErrorMessage: (msg) => set({ errorMessage: msg }),
   setLastEventMessage: (msg) => set({ lastEventMessage: msg }),
+  setStartAfterDropQueued: (queued) => set({ startAfterDropQueued: queued }),
+  setTableTransitionMessage: (msg) => set({ tableTransitionMessage: msg }),
+  setInsufficientBalanceInfo: (info) => set({ insufficientBalanceInfo: info }),
 }));
 
 if (typeof window !== 'undefined') {

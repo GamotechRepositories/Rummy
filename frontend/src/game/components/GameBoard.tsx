@@ -13,7 +13,9 @@ import { SoundToggle } from './SoundToggle';
 import { FullscreenToggle } from './FullscreenToggle';
 import { soundEngine } from '../audio/soundEngine';
 import { GameResultModal } from './GameResultModal';
+import { InsufficientBalanceModal } from './InsufficientBalanceModal';
 import { PoolScoreboardModal } from './PoolScoreboardModal';
+import { cancelQuickMatch } from '../utils/quickMatch';
 import { useLandscapeGate } from './LandscapeGate';
 import { useModalScroll } from '../hooks/useModalScroll';
 import { photoForCharacter } from '../utils/avatarUtils';
@@ -73,6 +75,9 @@ export const GameBoard: React.FC = () => {
     playerId,
     autoSequenceEnabled,
     toggleAutoSequence,
+    tableTransitionMessage,
+    insufficientBalanceInfo,
+    setInsufficientBalanceInfo,
   } = useGameStore();
 
   useEffect(() => {
@@ -325,6 +330,7 @@ export const GameBoard: React.FC = () => {
   }, [gameState?.tableId]);
 
   const handleLeaveTable = () => {
+    cancelQuickMatch();
     void socketClient.leaveTableAndDisconnect();
   };
 
@@ -476,22 +482,26 @@ export const GameBoard: React.FC = () => {
           <div style={{ fontWeight: 800, fontSize: 18 }}>
             {resumeFailed
               ? 'Could not rejoin table'
-              : isSwitchingTournament
-                ? 'Joining Tournament Round…'
-                : isJoiningPrivateRoom
-                  ? 'Joining Private Room…'
-                  : resumePending
-                    ? 'Rejoining your table…'
-                    : 'Loading table…'}
+              : tableTransitionMessage
+                ? tableTransitionMessage
+                : isSwitchingTournament
+                  ? 'Joining Tournament Round…'
+                  : isJoiningPrivateRoom
+                    ? 'Joining Private Room…'
+                    : resumePending
+                      ? 'Rejoining your table…'
+                      : 'Loading table…'}
           </div>
           <div style={{ marginTop: 8, fontSize: 13, color: '#94a3b8' }}>
             {resumeFailed
               ? 'The table may have ended, or the connection dropped. Return to lobby to play again.'
-              : isSwitchingTournament
-                ? 'Connecting you to your round table — match will start automatically.'
-                : isJoiningPrivateRoom
-                  ? 'Connecting all room players — cards deal once everyone joins.'
-                  : 'Restoring your active hand — hang tight.'}
+              : tableTransitionMessage
+                ? 'Connecting to a fresh table — dealing cards in a moment.'
+                : isSwitchingTournament
+                  ? 'Connecting you to your round table — match will start automatically.'
+                  : isJoiningPrivateRoom
+                    ? 'Connecting all room players — cards deal once everyone joins.'
+                    : 'Restoring your active hand — hang tight.'}
           </div>
           {resumeFailed && (
             <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 16 }}>
@@ -531,6 +541,10 @@ export const GameBoard: React.FC = () => {
             </div>
           )}
         </div>
+        <InsufficientBalanceModal
+          info={insufficientBalanceInfo}
+          onClose={() => setInsufficientBalanceInfo(null)}
+        />
       </div>
     );
   }
@@ -803,6 +817,11 @@ export const GameBoard: React.FC = () => {
       <PoolScoreboardModal
         isOpen={scoreboardOpen}
         onClose={() => setScoreboardOpen(false)}
+      />
+
+      <InsufficientBalanceModal
+        info={insufficientBalanceInfo}
+        onClose={() => setInsufficientBalanceInfo(null)}
       />
 
       {/* Combined Table Details & Safe Leave Modal */}

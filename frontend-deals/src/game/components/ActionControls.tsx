@@ -12,6 +12,8 @@ import {
   XCircle,
   Sparkles,
   LogOut,
+  RefreshCw,
+  Play,
 } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
 import { isDiscardPhase, isDrawPhase } from '../utils/turnPhase';
@@ -20,10 +22,12 @@ import { TurnTimerRing } from './TurnTimerRing';
 import { photoForCharacter } from '../utils/avatarUtils';
 import { useModalScroll } from '../hooks/useModalScroll';
 import { formatCurrencySymbol, getCurrencyCode } from '../utils/authClient';
+import { startQuickMatchFromTable } from '../utils/quickMatch';
 
 export const ActionControls: React.FC = () => {
   const modalScroll = useModalScroll();
   const {
+    tableId,
     gameState,
     selectedCardIds,
     setDeclareModalOpen,
@@ -37,10 +41,11 @@ export const ActionControls: React.FC = () => {
     dealInProgress,
     lastGameConfig,
     currency,
+    startAfterDropQueued,
   } = useGameStore();
   const currencySym = formatCurrencySymbol(currency || getCurrencyCode());
-  const [confirmDropOpen, setConfirmDropOpen] = React.useState(false);
   const [confirmRejoinOpen, setConfirmRejoinOpen] = React.useState(false);
+  const [switchingTable, setSwitchingTable] = React.useState(false);
   const [justDrawnFromDiscardId, setJustDrawnFromDiscardId] = React.useState<string | null>(null);
 
   const gameStatus = gameState?.gameStatus;
@@ -141,11 +146,7 @@ export const ActionControls: React.FC = () => {
     : isPool201
       ? (isFirstTurn ? 25 : 50)
       : (isFirstTurn ? 20 : 40);
-  const isPointsTable = isRummy21 || (gameState.rulesetId ?? '').toUpperCase().includes('POINT');
   const tableStake = gameState.stakeTier || lastGameConfig?.entryFee || 0;
-  const dropRupees = isPointsTable && tableStake > 0
-    ? (dropPenaltyPoints * tableStake) / (isRummy21 ? 120 : 80)
-    : null;
 
   const handleOpenDeclare = () => {
     if (selectedCardIds.length !== 1) return;
@@ -157,11 +158,39 @@ export const ActionControls: React.FC = () => {
     setDeclareModalOpen(true);
   };
 
-  const handleConfirmDrop = () => {
-    setConfirmDropOpen(false);
+  const handleDirectDrop = () => {
     soundEngine.play('drop');
     soundEngine.playVoiceClip('dropped');
     socketClient.drop();
+  };
+
+  const activeTableId = gameState.tableId || tableId;
+  const isPrivateRoom = Boolean(activeTableId && activeTableId.startsWith('TBL_PRV_'));
+  const isScheduledTournament = Boolean(activeTableId && activeTableId.startsWith('TBL_TRN_'));
+
+  const handleChangeTableAfterDrop = async () => {
+    if (switchingTable) return;
+    setSwitchingTable(true);
+    try {
+      soundEngine.play('click');
+      const seated = (gameState.opponents?.length ?? 0) + 1;
+      const maxPlayers = Math.max(2, lastGameConfig?.maxPlayers ?? 0, seated);
+      await startQuickMatchFromTable({
+        mode: 'change-table',
+        leaveFirst: true,
+        rulesetId: gameState.rulesetId ?? lastGameConfig?.rulesetId ?? 'POINTS_13',
+        entryFee: tableStake,
+        maxPlayers,
+        waitForSettlement: false,
+      });
+    } finally {
+      setSwitchingTable(false);
+    }
+  };
+
+  const handleStartAfterDrop = () => {
+    soundEngine.play('click');
+    socketClient.startAfterDrop();
   };
 
   const isTopDiscardJoker = !!(gameState.topDiscard && isJoker(gameState.topDiscard, wildJoker));
@@ -403,7 +432,37 @@ export const ActionControls: React.FC = () => {
           )}
 
           {!viewerIsEliminated && droppedOut && (
-            <div className="bcb-dropped">Dropped · {gameState?.viewerScore ?? 0} pts · sitting out</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <div className="bcb-dropped">Dropped · {gameState?.viewerScore ?? 0} pts · sitting out</div>
+              {viewerIsDropped && gameStatus === 'IN_PROGRESS' && (
+                <>
+                  {!isPrivateRoom && !isScheduledTournament && (
+                    <button
+                      id="btn-dropped-change-table"
+                      type="button"
+                      className="bcb-action"
+                      onClick={() => void handleChangeTableAfterDrop()}
+                      disabled={switchingTable}
+                      title="Leave this hand and join a new table at the same stake"
+                    >
+                      <RefreshCw size={16} />
+                      {switchingTable ? 'Switching…' : 'Change Table'}
+                    </button>
+                  )}
+                  <button
+                    id="btn-dropped-start"
+                    type="button"
+                    className="bcb-action bcb-action--primary"
+                    onClick={handleStartAfterDrop}
+                    disabled={switchingTable || startAfterDropQueued}
+                    title="Finish bots hand or queue start for next game"
+                  >
+                    <Play size={16} />
+                    {startAfterDropQueued ? 'Waiting Hand…' : 'Start'}
+                  </button>
+                </>
+              )}
+            </div>
           )}
 
           {gameStatus === 'IN_PROGRESS' && dealInProgress && (
@@ -537,7 +596,7 @@ export const ActionControls: React.FC = () => {
               id="btn-action-drop"
               type="button"
               className="bcb-action bcb-action--danger"
-              onClick={() => setConfirmDropOpen(true)}
+              onClick={handleDirectDrop}
               disabled={!isMyTurn || !drawPhase}
             >
               <Flag size={18} />
@@ -605,91 +664,6 @@ export const ActionControls: React.FC = () => {
           )}
         </div>
       </div>
-
-      {confirmDropOpen &&
-        createPortal(
-          <div className="royal-dialog-backdrop" role="presentation" onClick={() => setConfirmDropOpen(false)}>
-            <div
-              className="royal-dialog-card"
-              role="dialog"
-              aria-label="Confirm drop"
-              onClick={(e) => e.stopPropagation()}
-              onWheel={modalScroll.onWheel}
-              onTouchStart={modalScroll.onTouchStart}
-              onTouchMove={modalScroll.onTouchMove}
-            >
-              <button
-                type="button"
-                className="royal-dialog-close"
-                onClick={() => setConfirmDropOpen(false)}
-                aria-label="Close"
-              >
-                <XCircle size={18} />
-              </button>
-
-              <div className="royal-dialog-header">
-                <div className="royal-dialog-crest-wrap">
-                  <div className="royal-dialog-crest-glow royal-dialog-crest-glow--amber" />
-                  <div className="royal-dialog-crest-badge">
-                    <Flag size={26} color="#fbbf24" />
-                  </div>
-                </div>
-
-                <h3 className="royal-dialog-title">Drop This Hand?</h3>
-                <p className="royal-dialog-subtitle">
-                  {isPointsTable
-                    ? 'You give up this hand. Unlost entry stake (if any) settles once the hand finishes.'
-                    : isPool
-                      ? `Drop points are added toward the ${threshold}-pt elimination limit (no partial cash refund on exit).`
-                      : 'You will fold this deal, transfer penalty chips to the deal winner, and play the next deal.'}
-                </p>
-              </div>
-
-              <div
-                className="royal-dialog-body"
-                onWheel={modalScroll.onWheel}
-                onTouchStart={modalScroll.onTouchStart}
-                onTouchMove={modalScroll.onTouchMove}
-              >
-                <div className="table-menu-rows" style={{ textAlign: 'left' }}>
-                  <div className="table-menu-row">
-                    <div className="table-menu-penalty-copy">
-                      <span className="table-menu-penalty-title">
-                        {isFirstTurn ? 'First Drop Penalty' : 'Middle Drop Penalty'}
-                      </span>
-                      <span className="table-menu-penalty-sub">
-                        {dropRupees !== null
-                          ? `You lose ${currencySym}${dropRupees.toFixed(2)} (settled when hand ends)`
-                          : isPool
-                            ? 'Points added to your cumulative score (not cash)'
-                            : 'Chips deducted from your deal stack'}
-                      </span>
-                    </div>
-                    <span className="table-menu-value--penalty">+{dropPenaltyPoints} PTS</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="royal-dialog-actions">
-                <button
-                  type="button"
-                  className="royal-btn-gold"
-                  onClick={() => setConfirmDropOpen(false)}
-                >
-                  Keep Playing
-                </button>
-                <button
-                  type="button"
-                  className="royal-btn-danger"
-                  onClick={handleConfirmDrop}
-                >
-                  Confirm Drop
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.getElementById('root') || document.body
-        )}
 
       {confirmRejoinOpen &&
         createPortal(

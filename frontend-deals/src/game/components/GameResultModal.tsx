@@ -20,6 +20,7 @@ import type { CardInstance, GroupValidationType } from '../types/game';
 import { evaluateCardGroup, getCardScore, isJoker } from '../rules/clientValidator';
 import { photoForCharacter, getAvatarForPlayer } from '../utils/avatarUtils';
 import { useModalScroll } from '../hooks/useModalScroll';
+import { cancelQuickMatch, startQuickMatchFromTable } from '../utils/quickMatch';
 
 interface GameResultModalProps {
   isOpen: boolean;
@@ -367,9 +368,6 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
     lastGameConfig,
     switchTableSession,
     setWalletBalance,
-    setAutoMatchmakePending,
-    setLastGameConfig,
-    clearSelection,
   } = useGameStore();
   const switchingTableRef = React.useRef<string | null>(null);
 
@@ -415,8 +413,68 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
   const isMultiDealGame = isPool || isDeals;
   const isIntermediateDeal = isMultiDealGame && !gameState?.tournamentWinnerId;
   const isTournamentWinner = (isMultiDealGame || isScheduledTournament) && Boolean(gameState?.tournamentWinnerId);
+  const canAutoPlayNext = Boolean(isOpen && isCompleted && !isIntermediateDeal && !isScheduledTournament && !isPrivateRoom);
 
   const [dealCountdown, setDealCountdown] = useState<number>(gameState?.nextDealCountdown ?? 5);
+  const [autoPlayCountdown, setAutoPlayCountdown] = useState<number>(5);
+  const [autoPlayPausedReason, setAutoPlayPausedReason] = useState<'cancelled' | 'insufficient-balance' | null>(null);
+  const [isStartingNext, setIsStartingNext] = useState(false);
+  const autoCancelRef = React.useRef(false);
+
+  const matchKey = gameState
+    ? `${gameState.tableId}:${gameState.gameId ?? ''}:d${gameState.dealNumber ?? 1}`
+    : '';
+
+  useEffect(() => {
+    autoCancelRef.current = false;
+    setAutoPlayCountdown(5);
+    setAutoPlayPausedReason(null);
+    setIsStartingNext(false);
+  }, [matchKey, isOpen]);
+
+  useEffect(() => {
+    if (!canAutoPlayNext || autoPlayPausedReason !== null || isStartingNext) return;
+    if (autoPlayCountdown <= 0) return;
+    const timer = window.setTimeout(() => {
+      setAutoPlayCountdown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [canAutoPlayNext, autoPlayCountdown, autoPlayPausedReason, isStartingNext]);
+
+  const effectiveRulesetId = gameState?.rulesetId ?? lastGameConfig?.rulesetId ?? 'POINTS_13';
+  const effectiveStakeTier = gameState?.stakeTier ?? gameSettlement?.stakeTier ?? lastGameConfig?.entryFee ?? 8;
+  const effectiveMaxPlayers = Math.max(2, lastGameConfig?.maxPlayers ?? 0, (gameState?.opponents?.length ?? 0) + 1);
+
+  const triggerPlayAgain = async (fromAuto: boolean) => {
+    if (isStartingNext) return;
+    if (fromAuto && autoCancelRef.current) return;
+    setIsStartingNext(true);
+    const res = await startQuickMatchFromTable({
+      mode: 'play-again',
+      leaveFirst: true,
+      rulesetId: effectiveRulesetId,
+      entryFee: effectiveStakeTier,
+      maxPlayers: effectiveMaxPlayers,
+      waitForSettlement: fromAuto || !gameSettlement,
+    });
+    if (!res.ok) {
+      setIsStartingNext(false);
+      if (res.reason === 'insufficient-balance') {
+        autoCancelRef.current = true;
+        setAutoPlayPausedReason('insufficient-balance');
+      } else if (res.reason === 'cancelled') {
+        autoCancelRef.current = true;
+        setAutoPlayPausedReason('cancelled');
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!canAutoPlayNext || autoPlayPausedReason !== null || isStartingNext) return;
+    if (autoPlayCountdown !== 0) return;
+    void triggerPlayAgain(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fire once when countdown hits 0
+  }, [canAutoPlayNext, autoPlayCountdown, autoPlayPausedReason, isStartingNext]);
 
   useEffect(() => {
     if (gameState?.nextDealCountdown !== undefined && gameState?.nextDealCountdown !== null) {
@@ -680,21 +738,15 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
   const rejoinFee = gameState.rejoinFee || stakeTier;
 
   const handleRematch = () => {
-    soundEngine.play('match');
-    const seated = (gameState?.opponents?.length ?? 0) + 1;
-    const maxPlayers = Math.max(2, lastGameConfig?.maxPlayers ?? 0, seated);
-    setLastGameConfig({
-      rulesetId: gameState?.rulesetId ?? lastGameConfig?.rulesetId ?? 'POINTS_13',
-      entryFee: stakeTier,
-      maxPlayers,
-    });
-
-    clearSelection();
-    setAutoMatchmakePending(true);
-    void socketClient.leaveTableAndDisconnect();
+    autoCancelRef.current = true;
+    setAutoPlayPausedReason('cancelled');
+    void triggerPlayAgain(false);
   };
 
   const handleLeave = () => {
+    autoCancelRef.current = true;
+    setAutoPlayPausedReason('cancelled');
+    cancelQuickMatch();
     soundEngine.play('click');
     void socketClient.leaveTableAndDisconnect();
   };
@@ -1552,13 +1604,30 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
                   {returningToRoom ? 'Returning…' : 'Back to Room'}
                 </button>
               ) : !isIntermediateDeal && !isScheduledTournament ? (
-                <button
-                  type="button"
-                  className="jw-btn jw-btn--solid-green"
-                  onClick={handleRematch}
-                >
-                  Play Again
-                </button>
+                <>
+                  <span className="jw-countdown-msg" data-testid="play-again-countdown" aria-live="polite">
+                    {autoPlayPausedReason === 'insufficient-balance' ? (
+                      <>
+                        <AlertCircle size={13} color="#fda4af" />
+                        <span>Low wallet balance</span>
+                      </>
+                    ) : (
+                      <>
+                        <RotateCcw size={13} className="his-spin" />
+                        <span>{isStartingNext ? 'Starting next game…' : `Next game in ${autoPlayCountdown}s`}</span>
+                      </>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    id="btn-play-again"
+                    className="jw-btn jw-btn--solid-green"
+                    disabled={isStartingNext}
+                    onClick={handleRematch}
+                  >
+                    {isStartingNext ? 'Starting…' : 'Play Again'}
+                  </button>
+                </>
               ) : isScheduledTournament ? (
                 <button
                   type="button"

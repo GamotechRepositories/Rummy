@@ -337,4 +337,65 @@ class TableActorTest {
 
         actor.destroy();
     }
+
+    @Test
+    @DisplayName("Points: dropped human clicking Start fast-finishes bots-only table to COMPLETED score window")
+    void startAfterDropFastFinishesBotsOnlyHand() {
+        com.rummy.gameservice.wallet.WalletService wallet = new com.rummy.gameservice.wallet.WalletService();
+        wallet.credit("H1", java.math.BigDecimal.valueOf(1000), "DEPOSIT", "DEP_H1_FAST", null, "seed", null);
+        wallet.debit("H1", java.math.BigDecimal.valueOf(80), "GAME_ENTRY_STAKE", "STAKE_H1_FAST", "G_FAST", "entry", null);
+
+        Deck deck = Deck.createStandard13CardDeck();
+        GameState ptsState = new GameState("G_FAST", "T_FAST", "POINTS_13", "1.0.0", List.of(), deck);
+        TableActor actor = new TableActor("T_FAST", ptsState, new PointsRummyRules(), new GameEngine(() -> 0L, 0),
+                objectMapper, scheduler, null, null, null, wallet);
+        actor.setSettlements(com.rummy.gameservice.wallet.SettlementService.inline(wallet));
+        actor.setStakeTier(80);
+
+        Instant now = Instant.now();
+        actor.processCommand(new JoinCommand("j1", "G_FAST", "H1", "Human", 0, false, now), "j1");
+        actor.registerBot("BOT_1", "Bot 1", com.rummy.engine.bot.BotDifficulty.MEDIUM);
+        actor.registerBot("BOT_2", "Bot 2", com.rummy.engine.bot.BotDifficulty.MEDIUM);
+        actor.processCommand(new JoinCommand("j2", "G_FAST", "BOT_1", "Bot 1", 1, true, now), "j2");
+        actor.processCommand(new JoinCommand("j3", "G_FAST", "BOT_2", "Bot 2", 2, true, now), "j3");
+        actor.processCommand(new ReadyCommand("r1", "G_FAST", "H1", now), "r1");
+        actor.processCommand(new ReadyCommand("r2", "G_FAST", "BOT_1", now), "r2");
+        actor.processCommand(new ReadyCommand("r3", "G_FAST", "BOT_2", now), "r3");
+        actor.processCommand(new StartGameCommand("s", "G_FAST", "H1", now), "s");
+
+        TurnTestSupport.dropOnTurn(actor, "d1", "H1");
+        actor.handleStartAfterDrop("H1", "start-drop-1");
+
+        assertThat(actor.getState().getStatus()).isEqualTo(GameStatus.COMPLETED);
+        assertThat(actor.getState().getPlayer("H1").orElseThrow().getStatus()).isEqualTo(PlayerStatus.DROPPED);
+        assertThat(wallet.getOrCreateWallet("H1").getBalance()).isEqualByComparingTo(java.math.BigDecimal.valueOf(980));
+
+        actor.destroy();
+    }
+
+    @Test
+    @DisplayName("Points: dropped human clicking Start does not terminate when another human is still active")
+    void startAfterDropWaitsWhenActiveHumanRemains() {
+        Deck deck = Deck.createStandard13CardDeck();
+        GameState ptsState = new GameState("G_MH", "T_MH", "POINTS_13", "1.0.0", List.of(), deck);
+        TableActor actor = new TableActor("T_MH", ptsState, new PointsRummyRules(), new GameEngine(() -> 0L, 0), objectMapper, scheduler);
+
+        Instant now = Instant.now();
+        actor.processCommand(new JoinCommand("j1", "G_MH", "H1", "Human 1", 0, false, now), "j1");
+        actor.processCommand(new JoinCommand("j2", "G_MH", "H2", "Human 2", 1, false, now), "j2");
+        actor.registerBot("BOT_1", "Bot 1", com.rummy.engine.bot.BotDifficulty.EASY);
+        actor.processCommand(new JoinCommand("j3", "G_MH", "BOT_1", "Bot 1", 2, true, now), "j3");
+        actor.processCommand(new ReadyCommand("r1", "G_MH", "H1", now), "r1");
+        actor.processCommand(new ReadyCommand("r2", "G_MH", "H2", now), "r2");
+        actor.processCommand(new ReadyCommand("r3", "G_MH", "BOT_1", now), "r3");
+        actor.processCommand(new StartGameCommand("s", "G_MH", "H1", now), "s");
+
+        TurnTestSupport.dropOnTurn(actor, "d1", "H1");
+        actor.handleStartAfterDrop("H1", "start-drop-2");
+
+        assertThat(actor.getState().getStatus()).isEqualTo(GameStatus.IN_PROGRESS);
+        assertThat(actor.getState().getPlayer("H2").orElseThrow().getStatus()).isEqualTo(PlayerStatus.ACTIVE);
+
+        actor.destroy();
+    }
 }

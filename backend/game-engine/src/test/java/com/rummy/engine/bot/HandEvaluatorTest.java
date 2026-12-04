@@ -4,6 +4,7 @@ import com.rummy.engine.model.Card;
 import com.rummy.engine.model.CardInstance;
 import com.rummy.engine.model.Rank;
 import com.rummy.engine.model.Suit;
+import com.rummy.engine.rules.DealsRummyRules;
 import com.rummy.engine.rules.PointsRummyRules;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -297,6 +298,23 @@ class HandEvaluatorTest {
         assertThat(win).isPresent();
         assertThat(win.get().isWinningDeclaration()).isTrue();
         assertThat(win.get().finishCard().getInstanceId()).isEqualTo("FINISH_21");
+    }
+
+    @Test
+    @DisplayName("Deals protective first drop engages only on final deal with safe chip lead and dead hand")
+    void testDealsProtectiveDrop() {
+        DealsRummyRules dealsRules = new DealsRummyRules(); // totalDeals=2, firstDropPenalty=20 (threshold > 50)
+        List<CardInstance> deadHand = hopelessHand();
+
+        // Deal 1 of 2: never concede early regardless of lead
+        assertThat(HandEvaluator.shouldTakeDealsProtectiveDrop(deadHand, null, dealsRules, 80L, 1, 2)).isFalse();
+        // Final deal, small lead (<= 50): must play on
+        assertThat(HandEvaluator.shouldTakeDealsProtectiveDrop(deadHand, null, dealsRules, 50L, 2, 2)).isFalse();
+        // Final deal, big lead (> 50) + hopeless hand: lock in match win via 20-chip drop
+        assertThat(HandEvaluator.shouldTakeDealsProtectiveDrop(deadHand, null, dealsRules, 60L, 2, 2)).isTrue();
+        // Final deal, big lead, but hand holds a wild joker (Rank.KING matches hopelessHand's KING): play on
+        assertThat(HandEvaluator.shouldTakeDealsProtectiveDrop(
+                deadHand, Card.of(Suit.HEARTS, Rank.KING), dealsRules, 60L, 2, 2)).isFalse();
     }
 
     private static List<CardInstance> hopelessHand() {

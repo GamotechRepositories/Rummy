@@ -388,7 +388,7 @@ public class MatchmakingService {
         synchronized (lobbyLock) {
             OpenTable open = openByQueue.get(ticket.getQueueKey());
             if (open == null || !canAccept(open)) {
-                open = createLobbyTable(ticket, maxPlayers);
+                open = createLobbyTable(ticket, maxPlayers, request.isFastMatch());
             } else if (!hasRoomWithoutEvict(open)) {
                 tableManager.getTable(open.tableId).ifPresent(TableActor::evictLatestBot);
             }
@@ -400,7 +400,7 @@ public class MatchmakingService {
 
     private boolean canAccept(OpenTable open) {
         if (open.seatingClosed) return false;
-        if (Duration.between(open.openedAt, Instant.now()).toMillis() >= dealDelayMs) return false;
+        if (Duration.between(open.openedAt, Instant.now()).toMillis() >= open.dealDelayMs) return false;
         Optional<TableActor> actorOpt = tableManager.getTable(open.tableId);
         if (actorOpt.isEmpty() || !actorOpt.get().isSeatingOpen()) return false;
         return hasRoomWithoutEvict(open) || actorOpt.get().countBots() > 0;
@@ -413,7 +413,7 @@ public class MatchmakingService {
         return actor.getState().getPlayers().size() + pending < open.maxPlayers;
     }
 
-    private OpenTable createLobbyTable(MatchmakingTicket ticket, int maxPlayers) {
+    private OpenTable createLobbyTable(MatchmakingTicket ticket, int maxPlayers, boolean fastMatch) {
         String tableId = "TBL_MM_" + UUID.randomUUID().toString().substring(0, 8);
         RummyRules rules = RulesetRegistry.getRuleset(ticket.getRulesetId()).orElseGet(PointsRummyRules::new);
         TableActor actor = tableManager.getOrCreateTable(tableId, rules);
@@ -421,25 +421,29 @@ public class MatchmakingService {
         actor.setExpectedPlayers(maxPlayers);
         actor.setStakeTier(ticket.getStakeTier());
         Instant openedAt = Instant.now();
-        actor.armDealHold(openedAt.plusMillis(dealDelayMs));
+        long effectiveHumanOnlyMs = fastMatch ? Math.min(humanOnlyMs, 250L) : humanOnlyMs;
+        long effectiveBotIntervalMs = fastMatch ? Math.min(botIntervalMs, 180L) : botIntervalMs;
+        long effectiveDealDelayMs = fastMatch ? Math.min(dealDelayMs, 1800L) : dealDelayMs;
+        actor.armDealHold(openedAt.plusMillis(effectiveDealDelayMs));
 
-        OpenTable open = new OpenTable(tableId, ticket.getQueueKey(), maxPlayers, openedAt);
+        OpenTable open = new OpenTable(tableId, ticket.getQueueKey(), maxPlayers, openedAt, effectiveDealDelayMs);
         openByQueue.put(ticket.getQueueKey(), open);
         openByTable.put(tableId, open);
-        scheduleLobby(open);
-        log.info("[Matchmaking] Opened lobby table {} for {}", tableId, ticket.getQueueKey());
+        scheduleLobby(open, effectiveHumanOnlyMs, effectiveBotIntervalMs, effectiveDealDelayMs);
+        log.info("[Matchmaking] Opened lobby table {} for {} (fastMatch={}, dealDelayMs={})",
+                tableId, ticket.getQueueKey(), fastMatch, effectiveDealDelayMs);
         return open;
     }
 
-    private void scheduleLobby(OpenTable open) {
+    private void scheduleLobby(OpenTable open, long effectiveHumanOnlyMs, long effectiveBotIntervalMs, long effectiveDealDelayMs) {
         int maxBots = Math.max(0, open.maxPlayers - 1);
         for (int i = 0; i < maxBots; i++) {
-            long delay = humanOnlyMs + (long) i * botIntervalMs;
-            if (delay >= dealDelayMs) break;
+            long delay = effectiveHumanOnlyMs + (long) i * effectiveBotIntervalMs;
+            if (delay >= effectiveDealDelayMs) break;
             ScheduledFuture<?> task = matchingScheduler.schedule(() -> fillOneBot(open.tableId), delay, TimeUnit.MILLISECONDS);
             open.tasks.add(task);
         }
-        ScheduledFuture<?> deal = matchingScheduler.schedule(() -> dealLobby(open.tableId), dealDelayMs, TimeUnit.MILLISECONDS);
+        ScheduledFuture<?> deal = matchingScheduler.schedule(() -> dealLobby(open.tableId), effectiveDealDelayMs, TimeUnit.MILLISECONDS);
         open.tasks.add(deal);
     }
 
@@ -621,16 +625,18 @@ public class MatchmakingService {
         final String queueKey;
         final int maxPlayers;
         final Instant openedAt;
+        final long dealDelayMs;
         /** Reserved human seats: playerId → ticketId (needed to refund the escrowed stake). */
         final Map<String, String> humanTickets = new HashMap<>();
         final List<ScheduledFuture<?>> tasks = new ArrayList<>();
         boolean seatingClosed;
 
-        OpenTable(String tableId, String queueKey, int maxPlayers, Instant openedAt) {
+        OpenTable(String tableId, String queueKey, int maxPlayers, Instant openedAt, long dealDelayMs) {
             this.tableId = tableId;
             this.queueKey = queueKey;
             this.maxPlayers = maxPlayers;
             this.openedAt = openedAt;
+            this.dealDelayMs = dealDelayMs;
         }
     }
 

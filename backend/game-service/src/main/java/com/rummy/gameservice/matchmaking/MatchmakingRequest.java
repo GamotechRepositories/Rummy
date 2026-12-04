@@ -13,6 +13,7 @@ public class MatchmakingRequest {
     private int stakeTier = 100;
     private int maxPlayers = 2;
     private boolean allowAiFallback = true;
+    private boolean fastMatch = false;
 
     public MatchmakingRequest() {}
 
@@ -84,6 +85,14 @@ public class MatchmakingRequest {
 
     public void setAllowAiFallback(boolean allowAiFallback) {
         this.allowAiFallback = allowAiFallback;
+    }
+
+    public boolean isFastMatch() {
+        return fastMatch;
+    }
+
+    public void setFastMatch(boolean fastMatch) {
+        this.fastMatch = fastMatch;
     }
 
     @JsonIgnore

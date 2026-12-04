@@ -20,8 +20,8 @@ import java.util.*;
 final class TwentyOneCardBotSolver {
 
     private static final int MISSING_PURE_WEIGHT = 35;
-    private static final int MAX_PURE_DFS_NODES = 160;
-    private static final int MAX_OTHER_DFS_NODES = 120;
+    private static final int MAX_PURE_DFS_NODES = 260;
+    private static final int MAX_OTHER_DFS_NODES = 180;
 
     record Evaluation(
             int cost,

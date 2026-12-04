@@ -622,4 +622,223 @@ describe('autoMeld solver and draw auto-sequence', () => {
     expect(useGameStore.getState().groups).toHaveLength(2);
     expect(useGameStore.getState().groups[1].cards.map((c) => c.instanceId)).toEqual(['m_d9', 'm_dq']);
   });
+
+  it('upgrades an impure run with a wild rank into a pure sequence when completing natural card is drawn', () => {
+    const cutJoker = mk('CLUBS', 'TWO', { id: 'cut_2c' });
+    const h2 = mk('HEARTS', 'TWO', { id: 'h2' });
+    const h3 = mk('HEARTS', 'THREE', { id: 'h3' });
+    const h4 = mk('HEARTS', 'FOUR', { id: 'h4' });
+    const h5 = mk('HEARTS', 'FIVE', { id: 'h5' });
+
+    const jS = mk('SPADES', 'JACK', { id: 'js' });
+    const jC = mk('CLUBS', 'JACK', { id: 'jc' });
+    const jD = mk('DIAMONDS', 'JACK', { id: 'jd' });
+    const s5 = mk('SPADES', 'FIVE', { id: 's5' });
+    const c5 = mk('CLUBS', 'FIVE', { id: 'c5' });
+    const d5 = mk('DIAMONDS', 'FIVE', { id: 'd5' });
+    const s9 = mk('SPADES', 'NINE', { id: 's9' });
+    const h8 = mk('HEARTS', 'EIGHT', { id: 'h8' });
+    const hQ = mk('HEARTS', 'QUEEN', { id: 'hq' });
+    const cA = mk('CLUBS', 'ACE', { id: 'ca' });
+
+    const existingGroups: VisualCardGroup[] = [
+      { id: 'grp_impure', cards: [h4, h5, h2], groupType: 'IMPURE_SEQUENCE', deadwoodPoints: 9 },
+      { id: 'grp_set_j', cards: [jS, jC, jD], groupType: 'SET', deadwoodPoints: 30 },
+      { id: 'grp_set_5', cards: [s5, c5, d5], groupType: 'SET', deadwoodPoints: 15 },
+      { id: 'grp_9s', cards: [s9], groupType: 'INVALID', deadwoodPoints: 9 },
+      { id: 'grp_hq', cards: [h8, hQ], groupType: 'INVALID', deadwoodPoints: 18 },
+      { id: 'grp_ac', cards: [cA], groupType: 'INVALID', deadwoodPoints: 10 },
+    ];
+
+    const upgraded = autoMergeDrawnCards(existingGroups, [h3], cutJoker);
+    // Global optimization realizes 3♥-4♥-5♥ is already Pure, freeing 2♥ to form 9♠-2♥-J♠ (Impure)
+    // which exempts the 5♠-5♣-5♦ Set and slashes the hand penalty from 80 down to 48!
+    expect(upgraded[0].groupType).toBe('PURE_SEQUENCE');
+    expect(upgraded[0].cards.map((c) => c.instanceId)).toEqual(['h3', 'h4', 'h5']);
+    expect(upgraded.filter((g) => g.groupType === 'IMPURE_SEQUENCE')).toHaveLength(1);
+    expect(calculateHandPenalty(upgraded, cutJoker)).toBe(48);
+    expect(upgraded.some((g) => g.groupType === 'INVALID' && g.cards.some((c) => c.instanceId === 'h3'))).toBe(false);
+
+    // When 2♥ has NO higher-value external meld (no pairs for 2nd sequence or Set),
+    // Step 3 upgrades [4♥, 5♥, 2♥] directly into 4-card Pure Sequence [2♥, 3♥, 4♥, 5♥]:
+    const c4Only = mk('CLUBS', 'FOUR', { id: 'dir_c4' });
+    const kSOnly = mk('SPADES', 'KING', { id: 'dir_ks' });
+    const kCOnly = mk('CLUBS', 'KING', { id: 'dir_kc' });
+    const kDOnly = mk('DIAMONDS', 'KING', { id: 'dir_kd' });
+    const directUpgradeGroups: VisualCardGroup[] = [
+      { id: 'grp_dir_imp', cards: [h4, h5, h2], groupType: 'IMPURE_SEQUENCE', deadwoodPoints: 9 },
+      { id: 'grp_dir_set', cards: [kSOnly, kCOnly, kDOnly], groupType: 'SET', deadwoodPoints: 30 },
+      { id: 'grp_dir_loose', cards: [s9, c4Only], groupType: 'INVALID', deadwoodPoints: 13 },
+    ];
+    const directUpgraded = autoMergeDrawnCards(directUpgradeGroups, [h3], cutJoker);
+    expect(directUpgraded[0].id).toBe('grp_dir_imp');
+    expect(directUpgraded[0].groupType).toBe('PURE_SEQUENCE');
+    expect(directUpgraded[0].cards.map((c) => c.instanceId)).toEqual(['h2', 'h3', 'h4', 'h5']);
+
+    // Also verify live store draw transition produces the Pure + Impure optimal layout
+    const initialHand = [h4, h5, h2, jS, jC, jD, s5, c5, d5, s9, h8, hQ, cA];
+    const baseView: PlayerGameView = {
+      tableId: 'TBL_UPGRADE_PURE',
+      gameId: 'G_UPGRADE_PURE',
+      viewerPlayerId: 'P1',
+      gameStatus: 'IN_PROGRESS',
+      sequence: 1,
+      hand: initialHand,
+      opponents: [],
+      topDiscard: null,
+      cutJoker,
+      closedDeckRemaining: 40,
+      activePlayerId: 'P1',
+      turnPhase: 'AWAITING_DRAW',
+      turnDeadline: null,
+      isMyTurn: true,
+    };
+
+    useGameStore.setState({
+      tableId: 'TBL_UPGRADE_PURE',
+      playerId: 'P1',
+      gameState: baseView,
+      groups: existingGroups,
+      selectedCardIds: [],
+      autoSequenceEnabled: true,
+      drawStage: null,
+      dealInProgress: false,
+    });
+
+    useGameStore.getState().updateGameState({
+      ...baseView,
+      sequence: 2,
+      turnPhase: 'DISCARD',
+      hand: [...initialHand, h3],
+    });
+
+    const storeGroups = useGameStore.getState().groups;
+    expect(storeGroups[0].groupType).toBe('PURE_SEQUENCE');
+    expect(storeGroups[0].cards.map((c) => c.instanceId)).toEqual(['h3', 'h4', 'h5']);
+    expect(calculateHandPenalty(storeGroups, cutJoker)).toBe(48);
+  });
+
+  it('re-splits a wild card out of a 4-card pure run when a second sequence unlocks set exemptions', () => {
+    const cutJoker = mk('CLUBS', 'TWO', { id: 'cut_2c' });
+    const h2 = mk('HEARTS', 'TWO', { id: 'h2' });
+    const h3 = mk('HEARTS', 'THREE', { id: 'h3' });
+    const h4 = mk('HEARTS', 'FOUR', { id: 'h4' });
+    const h5 = mk('HEARTS', 'FIVE', { id: 'h5' });
+    const jS = mk('SPADES', 'JACK', { id: 'js' });
+    const jC = mk('CLUBS', 'JACK', { id: 'jc' });
+    const jD = mk('DIAMONDS', 'JACK', { id: 'jd' });
+    const s5 = mk('SPADES', 'FIVE', { id: 's5' });
+    const c5 = mk('CLUBS', 'FIVE', { id: 'c5' });
+    const d5 = mk('DIAMONDS', 'FIVE', { id: 'd5' });
+    const s9 = mk('SPADES', 'NINE', { id: 's9' });
+    const h8 = mk('HEARTS', 'EIGHT', { id: 'h8' });
+    const hQ = mk('HEARTS', 'QUEEN', { id: 'hq' });
+    const h10 = mk('HEARTS', 'TEN', { id: 'h10' });
+
+    const beforeGroups: VisualCardGroup[] = [
+      { id: 'grp_pure', cards: [h2, h3, h4, h5], groupType: 'PURE_SEQUENCE', deadwoodPoints: 9 },
+      { id: 'grp_set_j', cards: [jS, jC, jD], groupType: 'SET', deadwoodPoints: 30 },
+      { id: 'grp_set_5', cards: [s5, c5, d5], groupType: 'SET', deadwoodPoints: 15 },
+      { id: 'grp_loose', cards: [s9, h8, hQ], groupType: 'INVALID', deadwoodPoints: 27 },
+    ];
+
+    // Drawing 10♥ allows 2♥ to move out of 2♥-3♥-4♥-5♥ into 10♥-2♥-Q♥ (Impure), exempting both Sets & saving Q♥ -> 17 pts!
+    const next = autoMergeDrawnCards(beforeGroups, [h10], cutJoker);
+    const pureSeqs = next.filter((g) => g.groupType === 'PURE_SEQUENCE');
+    const impureSeqs = next.filter((g) => g.groupType === 'IMPURE_SEQUENCE');
+    expect(pureSeqs).toHaveLength(1);
+    expect(impureSeqs).toHaveLength(1);
+    expect(calculateHandPenalty(next, cutJoker)).toBe(17);
+  });
+
+  it('frees an off-suit wild joker from an impure run when the natural pure run completes', () => {
+    const cutJoker = mk('CLUBS', 'TWO', { id: 'cut_2c' });
+    const d2 = mk('DIAMONDS', 'TWO', { id: 'd2' });
+    const s5 = mk('SPADES', 'FIVE', { id: 's5' });
+    const s6 = mk('SPADES', 'SIX', { id: 's6' });
+    const s7 = mk('SPADES', 'SEVEN', { id: 's7' });
+    const kS = mk('SPADES', 'KING', { id: 'ks' });
+    const kC = mk('CLUBS', 'KING', { id: 'kc' });
+    const kD = mk('DIAMONDS', 'KING', { id: 'kd' });
+    const c8 = mk('CLUBS', 'EIGHT', { id: 'c8' });
+    const c10 = mk('CLUBS', 'TEN', { id: 'c10' });
+    const dQ = mk('DIAMONDS', 'QUEEN', { id: 'dq' });
+    const cA = mk('CLUBS', 'ACE', { id: 'ca' });
+    const h4 = mk('HEARTS', 'FOUR', { id: 'h4' });
+    const h9 = mk('HEARTS', 'NINE', { id: 'h9' });
+
+    const beforeGroups: VisualCardGroup[] = [
+      { id: 'grp_imp', cards: [s5, s6, d2], groupType: 'IMPURE_SEQUENCE', deadwoodPoints: 11 },
+      { id: 'grp_set_k', cards: [kS, kC, kD], groupType: 'SET', deadwoodPoints: 30 },
+      { id: 'grp_dead', cards: [c8, c10, dQ, cA, h4, h9], groupType: 'INVALID', deadwoodPoints: 51 },
+    ];
+
+    // Drawing 7♠ frees 2♦ to join 8♣ + 10♣ as an Impure 2nd sequence, creating Pure 5♠-6♠-7♠ and 0-pt Sets!
+    const next = autoMergeDrawnCards(beforeGroups, [s7], cutJoker);
+    const pure = next.find((g) => g.groupType === 'PURE_SEQUENCE');
+    expect(pure?.cards.map((c) => c.instanceId)).toEqual(['s5', 's6', 's7']);
+    expect(next.filter((g) => g.groupType === 'IMPURE_SEQUENCE')).toHaveLength(1);
+    expect(calculateHandPenalty(next, cutJoker)).toBe(33);
+  });
+
+  it('re-evaluates optimal pure-sequence splits across turns when a card is discarded', () => {
+    const h3 = mk('HEARTS', 'THREE', { id: 'r_h3' });
+    const h4 = mk('HEARTS', 'FOUR', { id: 'r_h4' });
+    const h5 = mk('HEARTS', 'FIVE', { id: 'r_h5' });
+    const s5 = mk('SPADES', 'FIVE', { id: 'r_s5' });
+    const c5 = mk('CLUBS', 'FIVE', { id: 'r_c5' });
+    const d5 = mk('DIAMONDS', 'FIVE', { id: 'r_d5' });
+    const sK = mk('SPADES', 'KING', { id: 'r_sk' });
+    const d9 = mk('DIAMONDS', 'NINE', { id: 'r_d9' });
+    const c7 = mk('CLUBS', 'SEVEN', { id: 'r_c7' });
+    const cA = mk('CLUBS', 'ACE', { id: 'r_ca' });
+
+    const initialHand = [s5, c5, d5, h5, h3, h4, sK, d9, c7, cA];
+    const baseView: PlayerGameView = {
+      tableId: 'TBL_DISCARD_OPT',
+      gameId: 'G_DISCARD_OPT',
+      viewerPlayerId: 'P1',
+      gameStatus: 'IN_PROGRESS',
+      sequence: 1,
+      hand: initialHand,
+      opponents: [],
+      topDiscard: null,
+      cutJoker: null,
+      closedDeckRemaining: 40,
+      activePlayerId: 'P1',
+      turnPhase: 'DISCARD',
+      turnDeadline: null,
+      isMyTurn: true,
+    };
+
+    useGameStore.setState({
+      tableId: 'TBL_DISCARD_OPT',
+      playerId: 'P1',
+      gameState: baseView,
+      groups: [
+        { id: 'grp_set5_4', cards: [s5, c5, d5, h5], groupType: 'SET', deadwoodPoints: 20 },
+        { id: 'grp_partial_h', cards: [h3, h4], groupType: 'INVALID', deadwoodPoints: 7 },
+        { id: 'grp_dead', cards: [sK, d9, c7, cA], groupType: 'INVALID', deadwoodPoints: 36 },
+      ],
+      selectedCardIds: [],
+      autoSequenceEnabled: true,
+      drawStage: null,
+      dealInProgress: false,
+    });
+
+    // Discarding A♣ triggers global optimal re-evaluation -> breaks 5♥ out of the 4-card Set to complete 3♥-4♥-5♥ PURE!
+    useGameStore.getState().updateGameState({
+      ...baseView,
+      sequence: 2,
+      turnPhase: 'AWAITING_DRAW',
+      isMyTurn: false,
+      hand: initialHand.filter((c) => c.instanceId !== 'r_ca'),
+    });
+
+    const afterGroups = useGameStore.getState().groups;
+    expect(afterGroups[0].groupType).toBe('PURE_SEQUENCE');
+    expect(afterGroups[0].cards.map((c) => c.instanceId)).toEqual(['r_h3', 'r_h4', 'r_h5']);
+    expect(afterGroups[1].groupType).toBe('SET');
+    expect(afterGroups[1].cards.map((c) => c.instanceId)).toEqual(['r_s5', 'r_c5', 'r_d5']);
+  });
 });

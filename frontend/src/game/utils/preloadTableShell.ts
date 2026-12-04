@@ -33,6 +33,7 @@ export function preloadTableShell(
   _rulesetId?: string | null,
   _isScheduledTournament = false,
 ): void {
+  if (typeof Image === 'undefined') return;
   for (const src of TABLE_SHELL_IMAGES) {
     const img = new Image();
     img.decoding = 'async';

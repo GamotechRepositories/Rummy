@@ -56,6 +56,75 @@ const GROUP_PRIORITY: Record<GroupValidationType, number> = {
   INVALID: 0,
 };
 
+export type HandScoreTuple = [number, number, number, number, number];
+
+export function getRulesetScoreParams(rulesetId?: string): {
+  minPure: number;
+  minTotalSeq: number;
+  maxPenalty: number;
+} {
+  const isRummy21 = Boolean(rulesetId?.includes('21') || rulesetId === 'RUMMY_21');
+  return {
+    minPure: isRummy21 ? 3 : 1,
+    minTotalSeq: isRummy21 ? 3 : 2,
+    maxPenalty: isRummy21 ? 120 : 80,
+  };
+}
+
+/** Lexicographically compares two minimization score tuples (returns true if candidate < baseline). */
+export function isBetterHandScore(
+  candidate: readonly number[],
+  baseline: readonly number[] | null,
+): boolean {
+  if (!baseline) return true;
+  const len = Math.min(candidate.length, baseline.length);
+  for (let i = 0; i < len; i++) {
+    if (candidate[i] !== baseline[i]) {
+      return candidate[i] < baseline[i];
+    }
+  }
+  return false;
+}
+
+/**
+ * Evaluates a VisualCardGroup[] partition using the same priority order as findOptimalMelds:
+ * rulePenalty -> missingPure -> missingTotalSeq -> raw unmelded points -> unmelded card count.
+ */
+export function scoreHandGroups(
+  groups: VisualCardGroup[],
+  wildJoker: CardInstance | null,
+  rulesetId?: string,
+): HandScoreTuple {
+  const { minPure, minTotalSeq, maxPenalty } = getRulesetScoreParams(rulesetId);
+  let pureCount = 0;
+  let seqCount = 0;
+  let unmeldedPoints = 0;
+  let unmeldedCount = 0;
+
+  for (const g of groups) {
+    if (g.groupType === 'PURE_SEQUENCE') {
+      pureCount++;
+      seqCount++;
+    } else if (g.groupType === 'IMPURE_SEQUENCE') {
+      seqCount++;
+    } else if (g.groupType === 'INVALID') {
+      unmeldedCount += g.cards.length;
+      for (const c of g.cards) {
+        unmeldedPoints += getCardScore(c, wildJoker);
+      }
+    }
+  }
+
+  const rulePenalty = calculateHandPenalty(groups, wildJoker, maxPenalty, rulesetId);
+  return [
+    rulePenalty,
+    Math.max(0, minPure - pureCount),
+    Math.max(0, minTotalSeq - seqCount),
+    unmeldedPoints,
+    unmeldedCount,
+  ];
+}
+
 const STANDARD_SUITS = ['SPADES', 'HEARTS', 'CLUBS', 'DIAMONDS'] as const;
 
 export function compareCardsBySuitAndRank(a: CardInstance, b: CardInstance): number {
@@ -486,10 +555,7 @@ export function findOptimalMelds(
   const totalJokers = jokerIndices.length;
 
   const candidates = generateCandidateMelds(cards, wildJoker, jokerMask, totalJokers);
-  const isRummy21 = Boolean(rulesetId?.includes('21') || rulesetId === 'RUMMY_21');
-  const minPure = isRummy21 ? 3 : 1;
-  const minTotalSeq = isRummy21 ? 3 : 2;
-  const maxPenalty = isRummy21 ? 120 : 80;
+  const { minPure, minTotalSeq, maxPenalty } = getRulesetScoreParams(rulesetId);
 
   let bestPicked: CandidateMeld[] = [];
   let bestScoreTuple: [number, number, number, number, number, number] | null = null;
@@ -570,20 +636,9 @@ export function findOptimalMelds(
     ];
   };
 
-  const isBetter = (
-    a: [number, number, number, number, number, number],
-    b: [number, number, number, number, number, number] | null,
-  ): boolean => {
-    if (!b) return true;
-    for (let i = 0; i < a.length; i++) {
-      if (a[i] !== b[i]) return a[i] < b[i];
-    }
-    return false;
-  };
-
   const evaluateCurrent = (usedMask: number, jokersUsed: number) => {
     const score = scoreSelection(current, usedMask, jokersUsed);
-    if (isBetter(score, bestScoreTuple)) {
+    if (isBetterHandScore(score, bestScoreTuple)) {
       bestScoreTuple = score;
       bestPicked = [...current];
     }
@@ -733,6 +788,28 @@ export function orderGroupsValidLeft(groups: VisualCardGroup[]): VisualCardGroup
 }
 
 /**
+ * Orders formed melds on the left and upgrades to a full optimal rearrangement whenever
+ * `findOptimalMelds` achieves a strictly better score (lower rule penalty, missing pure/total
+ * sequences, raw deadwood points, or unmelded card count), preserving manual groupings on ties.
+ */
+export function preferOptimalGrouping(
+  groups: VisualCardGroup[],
+  wildJoker: CardInstance | null,
+  rulesetId?: string,
+): VisualCardGroup[] {
+  const ordered = orderGroupsValidLeft(groups);
+  const allCards = ordered.flatMap((g) => g.cards);
+  if (allCards.length < 3) {
+    return ordered;
+  }
+
+  const currentScore = scoreHandGroups(ordered, wildJoker, rulesetId);
+  const globalGroups = buildSmartSortedGroups(allCards, wildJoker, rulesetId);
+  const globalScore = scoreHandGroups(globalGroups, wildJoker, rulesetId);
+  return isBetterHandScore(globalScore, currentScore) ? globalGroups : ordered;
+}
+
+/**
  * Safely auto-integrates newly drawn unassigned cards into existing incomplete groups or loose cards
  * when they form a valid sequence/set (or extend an existing valid group without downgrading it).
  */
@@ -825,18 +902,42 @@ export function autoMergeDrawnCards(
       handled = true;
     }
 
-    // 3. Otherwise, cleanly extend an existing valid group if adding `drawn` preserves its meld type
+    // 3. Otherwise, cleanly upgrade or extend an existing valid group (preferring IMPURE -> PURE upgrades & highest priority)
     if (!handled) {
+      let bestExtIdx = -1;
+      let bestExtIsUpgrade = false;
+      let bestExtPrio = 0;
+      let bestExtType: GroupValidationType = 'INVALID';
       for (let i = 0; i < working.length; i++) {
         const g = working[i];
         if (g.groupType === 'INVALID') continue;
+        const curPrio = GROUP_PRIORITY[g.groupType];
         const nextCards = [...g.cards, drawn];
         const nextType = evaluateCardGroup(nextCards, wildJoker);
-        if (nextType === g.groupType) {
-          working[i] = buildGroupFromCards(g.id, nextCards, wildJoker, nextType);
-          handled = true;
-          break;
+        const nextPrio = GROUP_PRIORITY[nextType];
+        if (nextPrio < curPrio) continue;
+
+        const isUpgrade = nextPrio > curPrio;
+        if (
+          bestExtIdx === -1 ||
+          (isUpgrade && !bestExtIsUpgrade) ||
+          (isUpgrade === bestExtIsUpgrade && nextPrio > bestExtPrio)
+        ) {
+          bestExtIdx = i;
+          bestExtIsUpgrade = isUpgrade;
+          bestExtPrio = nextPrio;
+          bestExtType = nextType;
         }
+      }
+      if (bestExtIdx !== -1) {
+        const target = working[bestExtIdx];
+        working[bestExtIdx] = buildGroupFromCards(
+          target.id,
+          [...target.cards, drawn],
+          wildJoker,
+          bestExtType,
+        );
+        handled = true;
       }
     }
 
@@ -868,5 +969,5 @@ export function autoMergeDrawnCards(
     }
   }
 
-  return orderGroupsValidLeft(working);
+  return preferOptimalGrouping(working, wildJoker, rulesetId);
 }

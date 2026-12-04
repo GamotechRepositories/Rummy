@@ -37,6 +37,7 @@ export const InsufficientBalanceModal: React.FC<InsufficientBalanceModalProps> =
     <div
       className="royal-dialog-backdrop"
       role="presentation"
+      style={{ zIndex: 2500 }}
       onClick={onClose}
     >
       <div

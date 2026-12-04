@@ -2,11 +2,14 @@ package com.rummy.engine.bot;
 
 import com.rummy.engine.command.*;
 import com.rummy.engine.model.*;
+import com.rummy.engine.rules.DealsRummyRules;
 import com.rummy.engine.rules.PointsRummyRules;
+import com.rummy.engine.rules.Pool101Rules;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -495,5 +498,230 @@ class BotPlayerAgentTest {
         GameCommand cmd = bot.decideAction(view, rules);
         assertThat(cmd).isInstanceOf(DiscardCommand.class);
         assertThat(((DiscardCommand) cmd).cardInstanceId()).isEqualTo("KD_SAFE");
+    }
+
+    @Test
+    @DisplayName("Bot avoids dead 1-away traps when outs are exhausted in discard history")
+    void testOneAwayEscapeFromDeadOuts() {
+        CardInstance cutJoker = card(Suit.SPADES, Rank.QUEEN, "CJ_QS");
+        // 11 melded cards (5-card pure + 3-card pure + 3-card pure) + 3 unmelded cards {5♦, 6♦, 6♣}:
+        // Discarding 5♦ keeps pair (6♦, 6♣) needing 6♠/6♥; discarding 6♣ keeps connector (5♦, 6♦) needing 4♦/7♦.
+        List<CardInstance> hand14 = List.of(
+                card(Suit.SPADES, Rank.ACE, "m1_1"),
+                card(Suit.SPADES, Rank.TWO, "m1_2"),
+                card(Suit.SPADES, Rank.THREE, "m1_3"),
+                card(Suit.SPADES, Rank.FOUR, "m1_4"),
+                card(Suit.SPADES, Rank.FIVE, "m1_5"),
+                card(Suit.HEARTS, Rank.ACE, "m2_1"),
+                card(Suit.HEARTS, Rank.TWO, "m2_2"),
+                card(Suit.HEARTS, Rank.THREE, "m2_3"),
+                card(Suit.CLUBS, Rank.ACE, "m3_1"),
+                card(Suit.CLUBS, Rank.TWO, "m3_2"),
+                card(Suit.CLUBS, Rank.THREE, "m3_3"),
+                card(Suit.DIAMONDS, Rank.FIVE, "5D_CONN"),
+                card(Suit.DIAMONDS, Rank.SIX, "6D_SHARED"),
+                card(Suit.CLUBS, Rank.SIX, "6C_PAIR")
+        );
+
+        // Exhaust all remaining wild jokers (2 printed jokers + all 8 Queens across 2 decks)
+        List<CardInstance> baseSeenJokers = new ArrayList<>();
+        baseSeenJokers.add(new CardInstance("PJ_1", Card.printedJoker(), 1));
+        baseSeenJokers.add(new CardInstance("PJ_2", Card.printedJoker(), 2));
+        for (Suit s : Suit.values()) {
+            baseSeenJokers.add(new CardInstance("Q1_" + s, Card.of(s, Rank.QUEEN), 1));
+            baseSeenJokers.add(new CardInstance("Q2_" + s, Card.of(s, Rank.QUEEN), 2));
+        }
+
+        // Scenario A: 4♦ and 7♦ are completely dead -> keeping (5♦, 6♦) is a dead 1-away trap, so bot discards 5♦
+        List<CardInstance> historyDeadDiamonds = new ArrayList<>(baseSeenJokers);
+        historyDeadDiamonds.add(new CardInstance("4D_1", Card.of(Suit.DIAMONDS, Rank.FOUR), 1));
+        historyDeadDiamonds.add(new CardInstance("4D_2", Card.of(Suit.DIAMONDS, Rank.FOUR), 2));
+        historyDeadDiamonds.add(new CardInstance("7D_1", Card.of(Suit.DIAMONDS, Rank.SEVEN), 1));
+        historyDeadDiamonds.add(new CardInstance("7D_2", Card.of(Suit.DIAMONDS, Rank.SEVEN), 2));
+
+        BotPlayerAgent botA = new BotPlayerAgent("BOT_1", "Computer", BotDifficulty.HARD, neverHesitates());
+        PlayerGameView viewA = new PlayerGameView(
+                "T1", "G1", "BOT_1", GameStatus.IN_PROGRESS, 10L,
+                hand14, List.of(), null, cutJoker, 40,
+                "BOT_1", TurnPhase.AWAITING_DISCARD, Instant.now().plusSeconds(30), true,
+                null, historyDeadDiamonds, 0, PlayerStatus.ACTIVE, List.of(), 0,
+                "POINTS_13", 1, 0, 0, false, List.of(), List.of(), null, null, 0,
+                false, 0, 0, List.of(), 1, 0L, true, null, false
+        );
+        GameCommand cmdA = botA.decideAction(viewA, rules);
+        assertThat(cmdA).isInstanceOf(DiscardCommand.class);
+        assertThat(((DiscardCommand) cmdA).cardInstanceId()).isEqualTo("5D_CONN");
+
+        // Scenario B: 6♠ and 6♥ are completely dead while 4♦/7♦ are live -> keeping (6♦, 6♣) is a dead trap, so bot discards 6♣
+        List<CardInstance> historyDeadSixes = new ArrayList<>(baseSeenJokers);
+        historyDeadSixes.add(new CardInstance("6S_1", Card.of(Suit.SPADES, Rank.SIX), 1));
+        historyDeadSixes.add(new CardInstance("6S_2", Card.of(Suit.SPADES, Rank.SIX), 2));
+        historyDeadSixes.add(new CardInstance("6H_1", Card.of(Suit.HEARTS, Rank.SIX), 1));
+        historyDeadSixes.add(new CardInstance("6H_2", Card.of(Suit.HEARTS, Rank.SIX), 2));
+
+        BotPlayerAgent botB = new BotPlayerAgent("BOT_1", "Computer", BotDifficulty.HARD, neverHesitates());
+        PlayerGameView viewB = new PlayerGameView(
+                "T1", "G1", "BOT_1", GameStatus.IN_PROGRESS, 10L,
+                hand14, List.of(), null, cutJoker, 40,
+                "BOT_1", TurnPhase.AWAITING_DISCARD, Instant.now().plusSeconds(30), true,
+                null, historyDeadSixes, 0, PlayerStatus.ACTIVE, List.of(), 0,
+                "POINTS_13", 1, 0, 0, false, List.of(), List.of(), null, null, 0,
+                false, 0, 0, List.of(), 1, 0L, true, null, false
+        );
+        GameCommand cmdB = botB.decideAction(viewB, rules);
+        assertThat(cmdB).isInstanceOf(DiscardCommand.class);
+        assertThat(((DiscardCommand) cmdB).cardInstanceId()).isEqualTo("6C_PAIR");
+    }
+
+    @Test
+    @DisplayName("HARD bot denies hot open discard needed by next player when it modestly reduces deadwood")
+    void testDenialPickupAgainstHotNextOpponent() {
+        List<PlayerGameView.OpponentView> opponents = List.of(
+                new PlayerGameView.OpponentView("OPP_NEXT", "Next", 1, PlayerStatus.ACTIVE, 13, 0, 0, false, false, List.of(), 0L, null)
+        );
+        // 9 melded cards (2 pure sequences + set of 6s) + 4 unmelded low cards {2♦, 4♦, 3♥, 5♠} = 14 pts;
+        // picking 6♣ extends set 6♠-6♥-6♦-6♣ (does NOT form a pure sequence) and discards 5♠
+        // (gain = 5 < 8, unmelded remaining = 3 -> skips without denial).
+        List<CardInstance> hand13 = List.of(
+                card(Suit.SPADES, Rank.EIGHT, "m1_1"),
+                card(Suit.SPADES, Rank.NINE, "m1_2"),
+                card(Suit.SPADES, Rank.TEN, "m1_3"),
+                card(Suit.HEARTS, Rank.EIGHT, "m2_1"),
+                card(Suit.HEARTS, Rank.NINE, "m2_2"),
+                card(Suit.HEARTS, Rank.TEN, "m2_3"),
+                card(Suit.SPADES, Rank.SIX, "s1_1"),
+                card(Suit.HEARTS, Rank.SIX, "s1_2"),
+                card(Suit.DIAMONDS, Rank.SIX, "s1_3"),
+                card(Suit.DIAMONDS, Rank.TWO, "u1"),
+                card(Suit.DIAMONDS, Rank.FOUR, "u2"),
+                card(Suit.HEARTS, Rank.THREE, "u3"),
+                card(Suit.SPADES, Rank.FIVE, "u4")
+        );
+        CardInstance topSixClubs = card(Suit.CLUBS, Rank.SIX, "6C_TOP");
+        PlayerGameView view = new PlayerGameView(
+                "T1", "G1", "BOT_1", GameStatus.IN_PROGRESS, 3L,
+                hand13, opponents, topSixClubs, null, 60,
+                "BOT_1", TurnPhase.AWAITING_DRAW, Instant.now().plusSeconds(30), true,
+                null, List.of(topSixClubs), 0, PlayerStatus.ACTIVE, List.of(), 0,
+                "POINTS_13", 1, 0, 0, false, List.of(), List.of(), null, null, 0,
+                false, 0, 0, List.of(), 1, 0L, true, null, false
+        );
+
+        // Baseline without opponent picks: gain=5 (<8) and 3 unmelded left -> draws from closed deck
+        BotPlayerAgent neutralBot = new BotPlayerAgent("BOT_1", "Computer", BotDifficulty.HARD, neverHesitates());
+        GameCommand neutralCmd = neutralBot.decideAction(view, rules);
+        assertThat(neutralCmd).isInstanceOf(DrawCommand.class);
+        assertThat(((DrawCommand) neutralCmd).source()).isEqualTo(DrawSource.CLOSED_DECK);
+
+        // With next downstream opponent having picked a 4♣-5♣ cluster: 6♣ danger = 120 >= 80 -> deny from discard pile!
+        BotPlayerAgent denyingBot = new BotPlayerAgent("BOT_1", "Computer", BotDifficulty.HARD, neverHesitates());
+        denyingBot.recordOpponentPick("OPP_NEXT", Card.of(Suit.CLUBS, Rank.FOUR));
+        denyingBot.recordOpponentPick("OPP_NEXT", Card.of(Suit.CLUBS, Rank.FIVE));
+        GameCommand denyCmd = denyingBot.decideAction(view, rules);
+        assertThat(denyCmd).isInstanceOf(DrawCommand.class);
+        assertThat(((DrawCommand) denyCmd).source()).isEqualTo(DrawSource.DISCARD_PILE);
+    }
+
+    @Test
+    @DisplayName("HARD bot locks final-deal Deals Rummy victory via protective drop when ahead safely")
+    void testDealsProtectiveFinalDealFirstDrop() {
+        DealsRummyRules dealsRules = new DealsRummyRules(); // totalDeals=2, firstDrop=20
+        List<CardInstance> dryHand = List.of(
+                card(Suit.SPADES, Rank.KING, "1"),
+                card(Suit.HEARTS, Rank.KING, "2"),
+                card(Suit.DIAMONDS, Rank.QUEEN, "3"),
+                card(Suit.CLUBS, Rank.JACK, "4"),
+                card(Suit.SPADES, Rank.TEN, "5"),
+                card(Suit.HEARTS, Rank.NINE, "6"),
+                card(Suit.DIAMONDS, Rank.EIGHT, "7"),
+                card(Suit.CLUBS, Rank.SEVEN, "8"),
+                card(Suit.SPADES, Rank.FOUR, "9"),
+                card(Suit.HEARTS, Rank.THREE, "10"),
+                card(Suit.DIAMONDS, Rank.TWO, "11"),
+                card(Suit.CLUBS, Rank.FIVE, "12"),
+                card(Suit.SPADES, Rank.ACE, "13")
+        );
+        List<PlayerGameView.OpponentView> rivalBehind = List.of(
+                new PlayerGameView.OpponentView("OPP_1", "Rival", 1, PlayerStatus.ACTIVE, 13, 0, 0, false, false, List.of(), 100L, null)
+        );
+
+        // Deal 2 of 2, bot leads 180 vs 100 (+80 > 50) -> protective DropCommand
+        BotPlayerAgent bot = new BotPlayerAgent("BOT_1", "Computer", BotDifficulty.HARD, neverHesitates());
+        PlayerGameView safeLeadView = new PlayerGameView(
+                "T1", "G2", "BOT_1", GameStatus.IN_PROGRESS, 1L,
+                dryHand, rivalBehind, null, null, 80,
+                "BOT_1", TurnPhase.AWAITING_DRAW, Instant.now().plusSeconds(30), true,
+                null, List.of(), 0, PlayerStatus.ACTIVE, List.of(), 0,
+                "DEALS_RUMMY", 2, 0, 0, false, List.of(), List.of(), null, null, 0,
+                false, 0, 0, List.of(), 2, 180L, false, null, false
+        );
+        assertThat(bot.decideAction(safeLeadView, dealsRules)).isInstanceOf(DropCommand.class);
+
+        // Deal 1 of 2 with same chip numbers -> never protective-drops Deal 1
+        BotPlayerAgent botDeal1 = new BotPlayerAgent("BOT_1", "Computer", BotDifficulty.HARD, neverHesitates());
+        PlayerGameView deal1View = new PlayerGameView(
+                "T1", "G1", "BOT_1", GameStatus.IN_PROGRESS, 1L,
+                dryHand, rivalBehind, null, null, 80,
+                "BOT_1", TurnPhase.AWAITING_DRAW, Instant.now().plusSeconds(30), true,
+                null, List.of(), 0, PlayerStatus.ACTIVE, List.of(), 0,
+                "DEALS_RUMMY", 1, 0, 0, false, List.of(), List.of(), null, null, 0,
+                false, 0, 0, List.of(), 2, 180L, false, null, false
+        );
+        assertThat(botDeal1.decideAction(deal1View, dealsRules)).isInstanceOf(DrawCommand.class);
+    }
+
+    @Test
+    @DisplayName("HARD bot skips Pool 101 middle drop to pressure an opponent in the bust zone")
+    void testPoolBotHoldsWhenOpponentInBustZone() {
+        Pool101Rules poolRules = new Pool101Rules();
+        List<CardInstance> dryHand = List.of(
+                card(Suit.SPADES, Rank.KING, "1"),
+                card(Suit.HEARTS, Rank.KING, "2"),
+                card(Suit.DIAMONDS, Rank.QUEEN, "3"),
+                card(Suit.CLUBS, Rank.JACK, "4"),
+                card(Suit.SPADES, Rank.TEN, "5"),
+                card(Suit.HEARTS, Rank.NINE, "6"),
+                card(Suit.DIAMONDS, Rank.EIGHT, "7"),
+                card(Suit.CLUBS, Rank.SEVEN, "8"),
+                card(Suit.SPADES, Rank.FOUR, "9"),
+                card(Suit.HEARTS, Rank.THREE, "10"),
+                card(Suit.DIAMONDS, Rank.TWO, "11"),
+                card(Suit.CLUBS, Rank.FIVE, "12"),
+                card(Suit.SPADES, Rank.ACE, "13")
+        );
+
+        PlayerGameView safeOppView = new PlayerGameView(
+                "T1", "G_POOL", "BOT_1", GameStatus.IN_PROGRESS, 8L,
+                dryHand,
+                List.of(new PlayerGameView.OpponentView("OPP_1", "Safe", 1, PlayerStatus.ACTIVE, 13, 0, 20, false, false, List.of(), 0L, null)),
+                null, null, 55,
+                "BOT_1", TurnPhase.AWAITING_DRAW, Instant.now().plusSeconds(30), true,
+                null, List.of(), 0, PlayerStatus.ACTIVE, List.of(), 0,
+                "POOL_101", 2, 101, 10, false, List.of(), List.of(), null, null, 0,
+                false, 0, 0, List.of(), 0, 0L, true, null, false
+        );
+        PlayerGameView bustOppView = new PlayerGameView(
+                "T1", "G_POOL", "BOT_1", GameStatus.IN_PROGRESS, 8L,
+                dryHand,
+                List.of(new PlayerGameView.OpponentView("OPP_1", "OnEdge", 1, PlayerStatus.ACTIVE, 13, 0, 80, false, false, List.of(), 0L, null)),
+                null, null, 55,
+                "BOT_1", TurnPhase.AWAITING_DRAW, Instant.now().plusSeconds(30), true,
+                null, List.of(), 0, PlayerStatus.ACTIVE, List.of(), 0,
+                "POOL_101", 2, 101, 10, false, List.of(), List.of(), null, null, 0,
+                false, 0, 0, List.of(), 0, 0L, true, null, false
+        );
+
+        BotPlayerAgent botDrop = new BotPlayerAgent("BOT_1", "Computer", BotDifficulty.HARD, neverHesitates());
+        BotPlayerAgent botPressure = new BotPlayerAgent("BOT_1", "Computer", BotDifficulty.HARD, neverHesitates());
+        GameCommand safeCmd = null;
+        GameCommand pressureCmd = null;
+        for (int turn = 1; turn <= 8; turn++) {
+            safeCmd = botDrop.decideAction(safeOppView, poolRules);
+            pressureCmd = botPressure.decideAction(bustOppView, poolRules);
+        }
+
+        // At turn 8 against safe opponent (20 pts), bot takes middle drop; against bust-zone opponent (80 >= 76), bot holds and draws!
+        assertThat(safeCmd).isInstanceOf(DropCommand.class);
+        assertThat(pressureCmd).isInstanceOf(DrawCommand.class);
     }
 }

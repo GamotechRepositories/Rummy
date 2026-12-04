@@ -402,6 +402,10 @@ class GameSocketClient {
         this.resolveLeaveAck();
         break;
 
+      case 'START_AFTER_DROP_QUEUED':
+        useGameStore.getState().setStartAfterDropQueued(true);
+        break;
+
       case 'PONG':
         // Heartbeat ACK
         break;
@@ -581,6 +585,10 @@ class GameSocketClient {
     this.sendMessage({ type: 'DROP' });
   }
 
+  public startAfterDrop(): void {
+    this.sendMessage({ type: 'START_AFTER_DROP' });
+  }
+
   public rejoinTable(): void {
     this.sendMessage({ type: 'REJOIN' });
   }
@@ -613,6 +621,40 @@ class GameSocketClient {
       tableId,
       payload: { playerId },
     });
+  }
+
+  /** Sends LEAVE_TABLE and clears active session binding while keeping the WebSocket open for fast table switching. */
+  public async leaveTableOnly(waitMs = 500): Promise<void> {
+    if (this.leaveInProgress) return;
+    this.leaveInProgress = true;
+    const { playerId } = useGameStore.getState();
+    try {
+      const shouldWaitAck = Boolean(this.ws && this.ws.readyState === WebSocket.OPEN);
+      const ackPromise = shouldWaitAck
+        ? new Promise<void>((resolve) => {
+            const timer = window.setTimeout(() => resolve(), waitMs);
+            this.leaveAckResolvers.push(() => {
+              window.clearTimeout(timer);
+              resolve();
+            });
+          })
+        : Promise.resolve();
+
+      try {
+        if (shouldWaitAck) {
+          this.leaveTable();
+        } else {
+          this.targetServerId = null;
+          this.clearRecoveryTimer();
+        }
+      } catch {
+        // ignore send errors when offline
+      }
+
+      await Promise.all([ackPromise, clearActiveSessionRemote(playerId)]);
+    } finally {
+      this.leaveInProgress = false;
+    }
   }
 
   public async leaveTableAndDisconnect(waitMs = 500): Promise<void> {

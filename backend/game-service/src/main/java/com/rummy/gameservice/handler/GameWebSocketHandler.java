@@ -412,6 +412,7 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
                     }
                 }
                 sessionService.clearPlayerBinding(playerId);
+                session.getAttributes().remove("tableId");
                 tableActor.unregisterSession(playerId);
                 send(session, WsServerMessage.of("LEFT_TABLE", reqId, tableId, Map.of(
                         "playerId", playerId,
@@ -476,6 +477,7 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
                 DropCommand cmd = new DropCommand(reqId, gameId, playerId, now);
                 tableActor.processCommand(cmd, reqId);
             }
+            case "START_AFTER_DROP" -> tableActor.handleStartAfterDrop(playerId, reqId);
             case "REJOIN" -> {
                 tableActor.handleRejoin(playerId, reqId);
             }

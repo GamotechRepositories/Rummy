@@ -821,6 +821,33 @@ public final class HandEvaluator {
         if (eliminationThreshold > 0 && cumulativeScore + firstDrop >= eliminationThreshold) {
             return false;
         }
+        return isDeadTurn1Hand(hand, cutJoker, rules, firstDrop);
+    }
+
+    /**
+     * Final-deal chip-lead protection in Deals Rummy: when leading the nearest rival by strictly more than
+     * twice the first-drop penalty plus margin, taking a 20-pt Turn-1 drop guarantees the match win over
+     * risking an 80-pt swing on a bricked hand.
+     */
+    public static boolean shouldTakeDealsProtectiveDrop(
+            List<CardInstance> hand,
+            Card cutJoker,
+            RummyRules rules,
+            long chipLeadOverNearestRival,
+            int dealNumber,
+            int totalDeals
+    ) {
+        if (hand == null || rules == null || !rules.isDealsGame() || totalDeals <= 1 || dealNumber < totalDeals) {
+            return false;
+        }
+        int firstDrop = rules.getFirstDropPenalty();
+        if (firstDrop <= 0 || chipLeadOverNearestRival <= (long) firstDrop * 2L + 10L) {
+            return false;
+        }
+        return isDeadTurn1Hand(hand, cutJoker, rules, firstDrop);
+    }
+
+    private static boolean isDeadTurn1Hand(List<CardInstance> hand, Card cutJoker, RummyRules rules, int firstDrop) {
         if (hasPureSequence(hand, cutJoker)) {
             return false;
         }
@@ -830,7 +857,6 @@ public final class HandEvaluator {
         if (rules.scoreLosingHand(hand, cutJoker) < Math.max(65, firstDrop * 3)) {
             return false;
         }
-
         int[] connectors = countSuitedRunConnectors(hand);
         return connectors[0] <= 1 && connectors[1] <= 2;
     }
