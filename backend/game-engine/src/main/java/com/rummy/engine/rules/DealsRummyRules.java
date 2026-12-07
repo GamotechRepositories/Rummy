@@ -149,9 +149,4 @@ public final class DealsRummyRules implements RummyRules {
     public int calculateLosingScore(List<CardGroup> groups, Card cutJoker) {
         return ScoreCalculator.calculateHandPoints(groups, cutJoker, maximumPenalty);
     }
-
-    @Override
-    public int scoreLosingHand(List<CardInstance> hand, Card cutJoker) {
-        return maximumPenalty;
-    }
 }

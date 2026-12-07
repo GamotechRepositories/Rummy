@@ -77,7 +77,9 @@ public record PlayerGameView(
         Map<String, List<CardGroup>> submittedMelds,
         /** Server-computed ms since current deal started, plus total deal animation window in ms. */
         Long dealElapsedMs,
-        Long dealDurationMs
+        Long dealDurationMs,
+        /** Server-computed: whether manual drop is allowed (false in 2-player Deals Rummy). */
+        boolean manualDropAllowed
 ) implements Serializable {
 
     /** Table facts the engine state does not hold: the pool rejoin window, the prize and any split offer. */
@@ -114,7 +116,9 @@ public record PlayerGameView(
                 winningGroups, viewerSeatIndex, rulesetId, dealNumber, eliminationThreshold, viewerCumulativeScore, viewerIsEliminated,
                 standings, dealHistory, nextDealCountdown, tournamentWinnerId, dealerSeatIndex, canRejoin, rejoinScore, rejoinFee,
                 freshlyEliminatedNames, totalDeals, viewerChipBalance, hasTakenFirstTurn, drawnCardInstanceId, isDrawnFromDiscard,
-                !hasTakenFirstTurn, 0, false, false, null, null, null, null, false, null, null, null);
+                inferManualDropAllowed(rulesetId, totalDeals, opponents) && !hasTakenFirstTurn,
+                0, false, false, null, null, null, null, false, null, null, null,
+                inferManualDropAllowed(rulesetId, totalDeals, opponents));
     }
 
     public PlayerGameView(
@@ -136,7 +140,21 @@ public record PlayerGameView(
                 standings, dealHistory, nextDealCountdown, tournamentWinnerId, dealerSeatIndex, canRejoin, rejoinScore, rejoinFee,
                 freshlyEliminatedNames, totalDeals, viewerChipBalance, hasTakenFirstTurn, drawnCardInstanceId, isDrawnFromDiscard,
                 firstDropAvailable, stakeTier, inExtraTime, topDiscardPickable, prizePool, split, showdownDeadline, closureReason,
-                hasSubmittedMeld, submittedMelds, null, null);
+                hasSubmittedMeld, submittedMelds, null, null, inferManualDropAllowed(rulesetId, totalDeals, opponents));
+    }
+
+    private static boolean isRestrictedTwoPlayerDropRulesetId(String rulesetId, int totalDeals) {
+        String upper = rulesetId != null ? rulesetId.toUpperCase(java.util.Locale.ROOT) : "";
+        return totalDeals > 1 || upper.contains("DEAL") || upper.contains("POOL");
+    }
+
+    private static boolean inferManualDropAllowed(String rulesetId, int totalDeals, List<OpponentView> opponents) {
+        int nonEliminatedContenders = 1 + (opponents != null
+                ? (int) opponents.stream().filter(o -> !o.isEliminated() && o.status() != PlayerStatus.ELIMINATED).count()
+                : 0);
+        return com.rummy.engine.rules.RulesetRegistry.getRuleset(rulesetId)
+                .map(r -> r.isManualDropAllowed(nonEliminatedContenders))
+                .orElse(!isRestrictedTwoPlayerDropRulesetId(rulesetId, totalDeals) || nonEliminatedContenders > 2);
     }
 
     public record OpponentView(
@@ -588,6 +606,13 @@ public record PlayerGameView(
             }
         }
 
+        int contenderCount = (int) state.getPlayers().stream()
+                .filter(p -> p.getStatus() != PlayerStatus.ELIMINATED)
+                .count();
+        boolean manualDropAllowed = com.rummy.engine.rules.RulesetRegistry.getRuleset(state.getRulesetId())
+                .map(r -> r.isManualDropAllowed(contenderCount))
+                .orElse(!isRestrictedTwoPlayerDropRulesetId(state.getRulesetId(), totalDeals) || contenderCount > 2);
+
         return new PlayerGameView(
                 state.getTableId(),
                 state.getGameId(),
@@ -628,7 +653,7 @@ public record PlayerGameView(
                 viewer.hasTakenFirstTurn(),
                 drawnCardInstanceId,
                 isDrawnFromDiscard,
-                !viewer.hasTakenFirstTurn() && viewer.getConsecutiveMissedTurns() == 0,
+                manualDropAllowed && !viewer.hasTakenFirstTurn() && viewer.getConsecutiveMissedTurns() == 0,
                 stakeTier,
                 turn != null && turn.isExtraTime(),
                 state.getStatus() == GameStatus.IN_PROGRESS && state.isTopDiscardPickable(),
@@ -639,7 +664,8 @@ public record PlayerGameView(
                 state.getSubmittedMelds().containsKey(viewerPlayerId),
                 state.getSubmittedMelds(),
                 dealElapsedMs,
-                dealDurationMs
+                dealDurationMs,
+                manualDropAllowed
         );
     }
 }

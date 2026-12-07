@@ -165,4 +165,33 @@ describe('clientValidator Unit Tests', () => {
     const penaltyWithThreePure = calculateHandPenalty([pure1, pure2, tunnelaPure, validSet, invalidGroup], wildJoker, 120, 'RUMMY_21');
     expect(penaltyWithThreePure).toBe(20);
   });
+
+  it('rejects 14-card sequence exceeding 13-rank Ace-low or Ace-high scale bounds', () => {
+    const allThirteenSpades = [
+      makeCard('SPADES', 'ACE'),
+      makeCard('SPADES', 'TWO'),
+      makeCard('SPADES', 'THREE'),
+      makeCard('SPADES', 'FOUR'),
+      makeCard('SPADES', 'FIVE'),
+      makeCard('SPADES', 'SIX'),
+      makeCard('SPADES', 'SEVEN'),
+      makeCard('SPADES', 'EIGHT'),
+      makeCard('SPADES', 'NINE'),
+      makeCard('SPADES', 'TEN'),
+      makeCard('SPADES', 'JACK'),
+      makeCard('SPADES', 'QUEEN'),
+      makeCard('SPADES', 'KING'),
+    ];
+    const extraJoker = makeCard('CLUBS', 'SEVEN');
+    expect(evaluateCardGroup([...allThirteenSpades, extraJoker], wildJoker, 'POINTS_13')).toBe('INVALID');
+  });
+
+  it('treats Tunnela as Pure Sequence only in 21-Card Rummy when rulesetId is supplied', () => {
+    const tunnelaCards = [makeCard('HEARTS', 'KING'), makeCard('HEARTS', 'KING'), makeCard('HEARTS', 'KING')];
+    expect(validatePureSequence(tunnelaCards, wildJoker, 'POINTS_13')).toBe(false);
+    expect(evaluateCardGroup(tunnelaCards, wildJoker, 'POINTS_13')).toBe('INVALID');
+    expect(evaluateCardGroup(tunnelaCards, wildJoker, 'POOL_101')).toBe('INVALID');
+    expect(validatePureSequence(tunnelaCards, wildJoker, 'RUMMY_21')).toBe(true);
+    expect(evaluateCardGroup(tunnelaCards, wildJoker, 'RUMMY_21')).toBe('PURE_SEQUENCE');
+  });
 });

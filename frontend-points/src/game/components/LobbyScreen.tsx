@@ -1276,7 +1276,7 @@ export const LobbyScreen: React.FC = () => {
                     })}
                   </div>
                   <span className="stake-winnings-hint" style={{ fontSize: 11, color: '#86efac', fontWeight: 700 }}>
-                    Max Win: ~₹{(rummy21Entry * 0.85).toFixed(2)} (after 15% platform fee) • 120 Pts Cap
+                    Max Win: up to ₹{((tablePlayers - 1) * rummy21Entry * 0.85).toFixed(2)} (after 15% platform fee) • 120 Pts Cap
                   </span>
                 </div>
               )}

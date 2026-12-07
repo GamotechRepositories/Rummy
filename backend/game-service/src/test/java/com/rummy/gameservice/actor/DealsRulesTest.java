@@ -106,7 +106,7 @@ class DealsRulesTest {
         assertThat(player("P1").getStatus()).isEqualTo(PlayerStatus.ACTIVE);
         assertThat(player("P2").getStatus()).isEqualTo(PlayerStatus.ACTIVE);
 
-        TurnTestSupport.dropOnTurn(actor, "d2c", "P2");
+        TurnTestSupport.autoDropByTimeouts(actor, "P2");
         assertThat(actor.getTournamentWinnerId()).isEqualTo("P1");
     }
 
@@ -114,13 +114,17 @@ class DealsRulesTest {
     @DisplayName("Still level after every tie-breaker: the match ends instead of dealing forever")
     void tieBreakersAreCapped() {
         startDeals(2);
-        TurnTestSupport.dropOnTurn(actor, "d0", "P2");
+        // 2-player Deals disallows manual Drop; auto-drop (3 missed turns = 40 pts) still applies
+        assertThat(TurnTestSupport.dropOnTurn(actor, "manual-blocked", "P2").isSuccess()).isFalse();
+        player("P1").setChipBalance(140);
+        player("P2").setChipBalance(220);
+        TurnTestSupport.autoDropByTimeouts(actor, "P2");
         for (int deal = 2; deal <= 2 + TableActor.MAX_TIE_BREAKER_DEALS; deal++) {
             actor.startNextDeal();
             assertThat(actor.getState().getDealNumber()).isEqualTo(deal);
-            player("P1").setChipBalance(160);
-            player("P2").setChipBalance(200);
-            TurnTestSupport.dropOnTurn(actor, "d" + deal, "P2");
+            player("P1").setChipBalance(140);
+            player("P2").setChipBalance(220);
+            TurnTestSupport.autoDropByTimeouts(actor, "P2");
             assertThat(player("P1").getChipBalance()).isEqualTo(player("P2").getChipBalance());
         }
 

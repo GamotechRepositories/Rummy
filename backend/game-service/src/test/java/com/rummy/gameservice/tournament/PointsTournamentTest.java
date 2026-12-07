@@ -531,13 +531,13 @@ class PointsTournamentTest {
         TableActor actor = tableManager.getTable(finalTableId).orElseThrow();
         actor.processCommand(new StartGameCommand("sdt1", actor.getState().getGameId(), "P1", Instant.now()), "sdt1");
 
-        // Deal 1: P2 drops 20 -> P1=180, P2=140
-        com.rummy.gameservice.actor.TurnTestSupport.dropOnTurn(actor, "dt1", "P2");
+        // Deal 1: P2 auto-drops (40 pts) -> P1=200, P2=120
+        com.rummy.gameservice.actor.TurnTestSupport.autoDropByTimeouts(actor, "P2");
         for (int deal = 2; deal <= 2 + com.rummy.gameservice.actor.TurnTestSupport.MAX_TIE_BREAKER_DEALS; deal++) {
             com.rummy.gameservice.actor.TurnTestSupport.startNextDeal(actor);
-            actor.getState().requirePlayer("P1").setChipBalance(160);
-            actor.getState().requirePlayer("P2").setChipBalance(200);
-            com.rummy.gameservice.actor.TurnTestSupport.dropOnTurn(actor, "dt" + deal, "P2");
+            actor.getState().requirePlayer("P1").setChipBalance(140);
+            actor.getState().requirePlayer("P2").setChipBalance(220);
+            com.rummy.gameservice.actor.TurnTestSupport.autoDropByTimeouts(actor, "P2");
         }
         assertThat(actor.getTiedWinnerIds()).containsExactlyInAnyOrder("P1", "P2");
 

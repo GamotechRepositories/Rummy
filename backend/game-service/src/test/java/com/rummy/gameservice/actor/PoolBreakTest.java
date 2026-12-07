@@ -69,7 +69,7 @@ class PoolBreakTest {
     @DisplayName("Last opponent leaves in the break: the player who stayed wins at once")
     void leaveInBreakEndsMatch() {
         startPool(2);
-        TurnTestSupport.dropOnTurn(actor, "d2", "P2");
+        TurnTestSupport.autoDropByTimeouts(actor, "P2");
         assertThat(actor.getState().getStatus()).isEqualTo(GameStatus.COMPLETED);
         assertThat(actor.getTournamentWinnerId()).isNull();
 
@@ -180,7 +180,7 @@ class PoolBreakTest {
 
         startPool(2);
         actor.setStakeTier(25);
-        TurnTestSupport.dropOnTurn(actor, "d2", "P2");
+        TurnTestSupport.autoDropByTimeouts(actor, "P2");
         assertThat(actor.handleSplitRequest("P1", "two")).isFalse();
     }
 

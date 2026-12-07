@@ -256,6 +256,35 @@ public final class HandEvaluator {
     }
 
     /**
+     * Computes optimal meld grouping (Pure/Impure/Sets/Tunnelas + leftover deadwood) for showdown submission
+     * and automated losing-hand scoring across both 13-card and 21-card variants.
+     */
+    public static List<CardGroup> bestGroupingForHand(List<CardInstance> hand, Card cutJoker, RummyRules rules) {
+        if (hand == null || hand.isEmpty()) {
+            return List.of();
+        }
+        if (rules != null && rules.getRequiredPureSequences() >= 3 && hand.size() <= 30) {
+            TwentyOneCardBotSolver solver21 = new TwentyOneCardBotSolver(hand, cutJoker);
+            TwentyOneCardBotSolver.Evaluation eval = solver21.evaluate(solver21.fullMask());
+            List<CardGroup> groups = new ArrayList<>(eval.melds());
+            if (eval.freeMask() != 0) {
+                groups.add(CardGroup.of(solver21.cardsInMask(eval.freeMask())));
+            }
+            return groups;
+        }
+        if (HandSolver.fits(hand)) {
+            HandSolver solver = new HandSolver(hand, cutJoker);
+            return solver.bestGroups(solver.fullMask());
+        }
+        EvaluationResult eval = evaluateDeadwood(hand, cutJoker);
+        List<CardGroup> fallback = new ArrayList<>(eval.meldedGroups());
+        if (!eval.deadwoodCards().isEmpty()) {
+            fallback.add(CardGroup.of(eval.deadwoodCards()));
+        }
+        return fallback;
+    }
+
+    /**
      * Determines whether drawing a candidate card (e.g. from the discard pile) improves the hand.
      */
     public static boolean doesCardImproveHand(CardInstance candidate, List<CardInstance> hand, Card cutJoker) {
@@ -825,9 +854,9 @@ public final class HandEvaluator {
     }
 
     /**
-     * Final-deal chip-lead protection in Deals Rummy: when leading the nearest rival by strictly more than
+     * Final-deal chip-lead protection in 3-to-6 player Deals Rummy: when leading the nearest rival by strictly more than
      * twice the first-drop penalty plus margin, taking a 20-pt Turn-1 drop guarantees the match win over
-     * risking an 80-pt swing on a bricked hand.
+     * risking an 80-pt swing on a bricked hand. Disabled in 2-player Deals Rummy (where manual drop is disallowed).
      */
     public static boolean shouldTakeDealsProtectiveDrop(
             List<CardInstance> hand,
@@ -837,7 +866,20 @@ public final class HandEvaluator {
             int dealNumber,
             int totalDeals
     ) {
-        if (hand == null || rules == null || !rules.isDealsGame() || totalDeals <= 1 || dealNumber < totalDeals) {
+        return shouldTakeDealsProtectiveDrop(hand, cutJoker, rules, chipLeadOverNearestRival, dealNumber, totalDeals, 3);
+    }
+
+    public static boolean shouldTakeDealsProtectiveDrop(
+            List<CardInstance> hand,
+            Card cutJoker,
+            RummyRules rules,
+            long chipLeadOverNearestRival,
+            int dealNumber,
+            int totalDeals,
+            int contenderCount
+    ) {
+        if (hand == null || rules == null || !rules.isDealsGame() || !rules.isManualDropAllowed(contenderCount)
+                || totalDeals <= 1 || dealNumber < totalDeals) {
             return false;
         }
         int firstDrop = rules.getFirstDropPenalty();

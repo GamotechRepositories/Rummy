@@ -234,6 +234,9 @@ export const ActionControls: React.FC = () => {
   const isDealer = gameState.viewerSeatIndex === gameState.dealerSeatIndex;
   const isDangerZone = isPool && !viewerIsEliminated && viewerCumulative >= threshold * 0.75;
   const isDeals = (gameState.totalDeals ?? 0) > 1 || (gameState.rulesetId ?? '').toUpperCase().includes('DEAL');
+  const totalContenders =
+    1 + (gameState.opponents?.filter((o) => !o.isEliminated && o.status !== 'ELIMINATED').length ?? 0);
+  const canManualDrop = gameState.manualDropAllowed ?? !((isDeals || isPool) && totalContenders <= 2);
   const viewerChips = gameState.viewerChipBalance;
 
   const isWaitingForNextDeal =
@@ -591,7 +594,7 @@ export const ActionControls: React.FC = () => {
             </>
           )}
 
-          {gameStatus === 'IN_PROGRESS' && !droppedOut && !dealInProgress && (
+          {gameStatus === 'IN_PROGRESS' && !droppedOut && !dealInProgress && canManualDrop && (
             <button
               id="btn-action-drop"
               type="button"

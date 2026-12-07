@@ -641,27 +641,45 @@ class BotPlayerAgentTest {
                 card(Suit.CLUBS, Rank.FIVE, "12"),
                 card(Suit.SPADES, Rank.ACE, "13")
         );
-        List<PlayerGameView.OpponentView> rivalBehind = List.of(
+        List<PlayerGameView.OpponentView> headToHeadRival = List.of(
                 new PlayerGameView.OpponentView("OPP_1", "Rival", 1, PlayerStatus.ACTIVE, 13, 0, 0, false, false, List.of(), 100L, null)
         );
+        List<PlayerGameView.OpponentView> multiRivals = List.of(
+                new PlayerGameView.OpponentView("OPP_1", "Rival 1", 1, PlayerStatus.ACTIVE, 13, 0, 0, false, false, List.of(), 100L, null),
+                new PlayerGameView.OpponentView("OPP_2", "Rival 2", 2, PlayerStatus.ACTIVE, 13, 0, 0, false, false, List.of(), 90L, null)
+        );
 
-        // Deal 2 of 2, bot leads 180 vs 100 (+80 > 50) -> protective DropCommand
-        BotPlayerAgent bot = new BotPlayerAgent("BOT_1", "Computer", BotDifficulty.HARD, neverHesitates());
-        PlayerGameView safeLeadView = new PlayerGameView(
+        // 2-player Deals Rummy: manual drop is disallowed even with a +80 lead on final deal
+        BotPlayerAgent headsUpBot = new BotPlayerAgent("BOT_1", "Computer", BotDifficulty.HARD, neverHesitates());
+        PlayerGameView headsUpLeadView = new PlayerGameView(
                 "T1", "G2", "BOT_1", GameStatus.IN_PROGRESS, 1L,
-                dryHand, rivalBehind, null, null, 80,
+                dryHand, headToHeadRival, null, null, 80,
                 "BOT_1", TurnPhase.AWAITING_DRAW, Instant.now().plusSeconds(30), true,
                 null, List.of(), 0, PlayerStatus.ACTIVE, List.of(), 0,
                 "DEALS_RUMMY", 2, 0, 0, false, List.of(), List.of(), null, null, 0,
                 false, 0, 0, List.of(), 2, 180L, false, null, false
         );
+        assertThat(headsUpLeadView.manualDropAllowed()).isFalse();
+        assertThat(headsUpBot.decideAction(headsUpLeadView, dealsRules)).isInstanceOf(DrawCommand.class);
+
+        // 3+ player Deals Rummy: Deal 2 of 2, bot leads 180 vs 100 (+80 > 50) -> protective DropCommand allowed
+        BotPlayerAgent bot = new BotPlayerAgent("BOT_1", "Computer", BotDifficulty.HARD, neverHesitates());
+        PlayerGameView safeLeadView = new PlayerGameView(
+                "T1", "G2", "BOT_1", GameStatus.IN_PROGRESS, 1L,
+                dryHand, multiRivals, null, null, 80,
+                "BOT_1", TurnPhase.AWAITING_DRAW, Instant.now().plusSeconds(30), true,
+                null, List.of(), 0, PlayerStatus.ACTIVE, List.of(), 0,
+                "DEALS_RUMMY", 2, 0, 0, false, List.of(), List.of(), null, null, 0,
+                false, 0, 0, List.of(), 2, 180L, false, null, false
+        );
+        assertThat(safeLeadView.manualDropAllowed()).isTrue();
         assertThat(bot.decideAction(safeLeadView, dealsRules)).isInstanceOf(DropCommand.class);
 
         // Deal 1 of 2 with same chip numbers -> never protective-drops Deal 1
         BotPlayerAgent botDeal1 = new BotPlayerAgent("BOT_1", "Computer", BotDifficulty.HARD, neverHesitates());
         PlayerGameView deal1View = new PlayerGameView(
                 "T1", "G1", "BOT_1", GameStatus.IN_PROGRESS, 1L,
-                dryHand, rivalBehind, null, null, 80,
+                dryHand, multiRivals, null, null, 80,
                 "BOT_1", TurnPhase.AWAITING_DRAW, Instant.now().plusSeconds(30), true,
                 null, List.of(), 0, PlayerStatus.ACTIVE, List.of(), 0,
                 "DEALS_RUMMY", 1, 0, 0, false, List.of(), List.of(), null, null, 0,
@@ -693,7 +711,9 @@ class BotPlayerAgentTest {
         PlayerGameView safeOppView = new PlayerGameView(
                 "T1", "G_POOL", "BOT_1", GameStatus.IN_PROGRESS, 8L,
                 dryHand,
-                List.of(new PlayerGameView.OpponentView("OPP_1", "Safe", 1, PlayerStatus.ACTIVE, 13, 0, 20, false, false, List.of(), 0L, null)),
+                List.of(
+                        new PlayerGameView.OpponentView("OPP_1", "Safe", 1, PlayerStatus.ACTIVE, 13, 0, 20, false, false, List.of(), 0L, null),
+                        new PlayerGameView.OpponentView("OPP_2", "Other", 2, PlayerStatus.ACTIVE, 13, 0, 25, false, false, List.of(), 0L, null)),
                 null, null, 55,
                 "BOT_1", TurnPhase.AWAITING_DRAW, Instant.now().plusSeconds(30), true,
                 null, List.of(), 0, PlayerStatus.ACTIVE, List.of(), 0,
@@ -703,7 +723,9 @@ class BotPlayerAgentTest {
         PlayerGameView bustOppView = new PlayerGameView(
                 "T1", "G_POOL", "BOT_1", GameStatus.IN_PROGRESS, 8L,
                 dryHand,
-                List.of(new PlayerGameView.OpponentView("OPP_1", "OnEdge", 1, PlayerStatus.ACTIVE, 13, 0, 80, false, false, List.of(), 0L, null)),
+                List.of(
+                        new PlayerGameView.OpponentView("OPP_1", "OnEdge", 1, PlayerStatus.ACTIVE, 13, 0, 80, false, false, List.of(), 0L, null),
+                        new PlayerGameView.OpponentView("OPP_2", "Other", 2, PlayerStatus.ACTIVE, 13, 0, 25, false, false, List.of(), 0L, null)),
                 null, null, 55,
                 "BOT_1", TurnPhase.AWAITING_DRAW, Instant.now().plusSeconds(30), true,
                 null, List.of(), 0, PlayerStatus.ACTIVE, List.of(), 0,

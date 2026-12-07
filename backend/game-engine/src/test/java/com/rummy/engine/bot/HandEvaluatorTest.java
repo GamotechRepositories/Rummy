@@ -310,8 +310,10 @@ class HandEvaluatorTest {
         assertThat(HandEvaluator.shouldTakeDealsProtectiveDrop(deadHand, null, dealsRules, 80L, 1, 2)).isFalse();
         // Final deal, small lead (<= 50): must play on
         assertThat(HandEvaluator.shouldTakeDealsProtectiveDrop(deadHand, null, dealsRules, 50L, 2, 2)).isFalse();
-        // Final deal, big lead (> 50) + hopeless hand: lock in match win via 20-chip drop
-        assertThat(HandEvaluator.shouldTakeDealsProtectiveDrop(deadHand, null, dealsRules, 60L, 2, 2)).isTrue();
+        // Final deal, big lead (> 50) + hopeless hand on 3+ player table: lock in match win via 20-chip drop
+        assertThat(HandEvaluator.shouldTakeDealsProtectiveDrop(deadHand, null, dealsRules, 60L, 2, 2, 3)).isTrue();
+        // 2-player Deals Rummy disallows manual drop regardless of chip lead
+        assertThat(HandEvaluator.shouldTakeDealsProtectiveDrop(deadHand, null, dealsRules, 60L, 2, 2, 2)).isFalse();
         // Final deal, big lead, but hand holds a wild joker (Rank.KING matches hopelessHand's KING): play on
         assertThat(HandEvaluator.shouldTakeDealsProtectiveDrop(
                 deadHand, Card.of(Suit.HEARTS, Rank.KING), dealsRules, 60L, 2, 2)).isFalse();

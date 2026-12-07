@@ -63,6 +63,10 @@ export function isJoker(card: CardInstance, wildJoker: CardInstance | null): boo
   return card.rank === wildJoker.rank;
 }
 
+export function isRummy21Ruleset(rulesetId?: string): boolean {
+  return rulesetId === undefined ? true : rulesetId.includes('21') || rulesetId === 'RUMMY_21';
+}
+
 export function isTunnela(cards: CardInstance[]): boolean {
   if (cards.length !== 3) return false;
   const allPrintedJokers = cards.every(c => c.printedJoker || c.rank === 'JOKER');
@@ -72,11 +76,15 @@ export function isTunnela(cards: CardInstance[]): boolean {
   return cards.every(c => c.suit === first.suit && c.rank === first.rank);
 }
 
-export function validatePureSequence(cards: CardInstance[], _wildJoker?: CardInstance | null): boolean {
+export function validatePureSequence(
+  cards: CardInstance[],
+  _wildJoker?: CardInstance | null,
+  rulesetId?: string
+): boolean {
   if (cards.length < 3) return false;
 
   // In 21-Card Rummy, a Tunnela (3 identical cards of same suit and rank, or 3 printed jokers) is a Pure Sequence
-  if (isTunnela(cards)) {
+  if (isRummy21Ruleset(rulesetId) && isTunnela(cards)) {
     return true;
   }
 
@@ -146,15 +154,15 @@ export function validateImpureSequence(cards: CardInstance[], wildJoker: CardIns
   const suit = naturals[0].suit;
   if (naturals.some(c => c.suit !== suit)) return false;
 
-  // Check Ace-high orientation
-  if (checkSequenceWithJokers(naturals.map(c => RANK_VALUES[c.rank]), jokerCount)) {
+  // Check Ace-high orientation (2..14)
+  if (checkSequenceWithJokers(naturals.map(c => RANK_VALUES[c.rank]), jokerCount, 2, 14)) {
     return true;
   }
 
-  // Check Ace-low orientation
+  // Check Ace-low orientation (1..13)
   if (naturals.some(c => c.rank === 'ACE')) {
     const aceLow = naturals.map(c => (c.rank === 'ACE' ? 1 : RANK_VALUES[c.rank]));
-    if (checkSequenceWithJokers(aceLow, jokerCount)) {
+    if (checkSequenceWithJokers(aceLow, jokerCount, 1, 13)) {
       return true;
     }
   }
@@ -162,7 +170,12 @@ export function validateImpureSequence(cards: CardInstance[], wildJoker: CardIns
   return false;
 }
 
-function checkSequenceWithJokers(rawRanks: number[], jokers: number): boolean {
+function checkSequenceWithJokers(
+  rawRanks: number[],
+  jokers: number,
+  minAllowedRank: number,
+  maxAllowedRank: number
+): boolean {
   const sorted = [...rawRanks].sort((a, b) => a - b);
   // Any duplicate natural ranks fail
   for (let i = 0; i < sorted.length - 1; i++) {
@@ -171,14 +184,17 @@ function checkSequenceWithJokers(rawRanks: number[], jokers: number): boolean {
 
   const min = sorted[0];
   const max = sorted[sorted.length - 1];
+  if (min < minAllowedRank || max > maxAllowedRank) return false;
+
   const span = max - min + 1;
   const missingCards = span - sorted.length;
 
   if (missingCards > jokers) return false;
 
   const remainingJokers = jokers - missingCards;
-  // If span + remainingJokers <= 14, we can pad at start or end
-  return span + remainingJokers <= 14;
+  // Remaining jokers must fit inside the 13-rank Ace-low (1..13) or Ace-high (2..14) scale
+  const availableEnds = (min - minAllowedRank) + (maxAllowedRank - max);
+  return remainingJokers <= availableEnds;
 }
 
 export function validateSet(cards: CardInstance[], wildJoker: CardInstance | null): boolean {
@@ -210,8 +226,12 @@ export function validateSet(cards: CardInstance[], wildJoker: CardInstance | nul
   return true;
 }
 
-export function evaluateCardGroup(cards: CardInstance[], wildJoker: CardInstance | null): GroupValidationType {
-  if (validatePureSequence(cards, wildJoker)) {
+export function evaluateCardGroup(
+  cards: CardInstance[],
+  wildJoker: CardInstance | null,
+  rulesetId?: string
+): GroupValidationType {
+  if (validatePureSequence(cards, wildJoker, rulesetId)) {
     return 'PURE_SEQUENCE';
   }
   if (validateImpureSequence(cards, wildJoker)) {
@@ -237,7 +257,7 @@ export function checkOverallDeclaration(
   let allGroupsValid = true;
 
   for (const g of groups) {
-    const type = evaluateCardGroup(g.cards, wildJoker);
+    const type = evaluateCardGroup(g.cards, wildJoker, rulesetId);
     if (type === 'PURE_SEQUENCE') {
       pureSeqCount++;
       totalSeqCount++;
@@ -282,7 +302,7 @@ export function calculateHandPenalty(
   const invalidGroups: typeof groups = [];
 
   for (const g of groups) {
-    const type = g.groupType ?? evaluateCardGroup(g.cards, wildJoker);
+    const type = g.groupType ?? evaluateCardGroup(g.cards, wildJoker, rulesetId);
     if (type === 'PURE_SEQUENCE') {
       pureSeqCount++;
       totalSeqCount++;

@@ -71,7 +71,7 @@ class TableSnapshotTest {
         RummyRules pool = RulesetRegistry.requireRuleset("POOL_101");
         TableActor original = dealtTable("TBL_POOL", pool, true);
         String gameId = original.getState().getGameId();
-        TurnTestSupport.dropOnTurn(original, "drop", "P1");
+        TurnTestSupport.autoDropByTimeouts(original, "P1");
         assertThat(original.getState().getStatus()).isEqualTo(GameStatus.COMPLETED);
         assertThat(original.isLive()).as("next deal pending").isTrue();
 

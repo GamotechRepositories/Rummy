@@ -225,9 +225,9 @@ class PrivateRoomPubgFlowTest {
         TableActor actor1 = tableManager.getTable(table1).orElseThrow();
         actor1.processCommand(new StartGameCommand("s1", actor1.getState().getGameId(), "HOST_LOW", Instant.now()), "start1");
 
-        // Force HOST_LOW to lose Pool 101 so HOST_LOW finishes Match 1 with ₹0
+        // Force HOST_LOW to lose Pool 101 via 3 timeouts (auto-drop 40 pts; 2p Pool disallows manual drop) so HOST_LOW finishes Match 1 with ₹0
         actor1.getState().requirePlayer("HOST_LOW").setCumulativeScore(90);
-        TurnTestSupport.dropOnTurn(actor1, "d1", "HOST_LOW");
+        TurnTestSupport.autoDropByTimeouts(actor1, "HOST_LOW");
 
         roomService.returnToLobby(code, "HOST_LOW");
         roomService.returnToLobby(code, "GUEST1");

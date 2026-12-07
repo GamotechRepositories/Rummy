@@ -266,8 +266,9 @@ function buildGroupFromCards(
   cards: CardInstance[],
   wildJoker: CardInstance | null,
   forcedType?: GroupValidationType,
+  rulesetId?: string,
 ): VisualCardGroup {
-  const groupType = forcedType ?? evaluateCardGroup(cards, wildJoker);
+  const groupType = forcedType ?? evaluateCardGroup(cards, wildJoker, rulesetId);
   const ordered = sortMeldCards(cards, groupType, wildJoker);
   return {
     id,
@@ -282,6 +283,7 @@ function generateCandidateMelds(
   wildJoker: CardInstance | null,
   jokerMask: number,
   totalJokers: number,
+  rulesetId?: string,
 ): CandidateMeld[] {
   const candidates: CandidateMeld[] = [];
   const seenKeys = new Set<string>();
@@ -313,7 +315,7 @@ function generateCandidateMelds(
       if (availableDummy < jokerSlots) return;
     }
 
-    const actualType = evaluateCardGroup(previewCards, wildJoker);
+    const actualType = evaluateCardGroup(previewCards, wildJoker, rulesetId);
     if (actualType !== expectedType) return;
 
     seenKeys.add(key);
@@ -330,17 +332,19 @@ function generateCandidateMelds(
     });
   };
 
-  // 1. Tunnelas (21-card or 3 identical cards / 3 printed jokers)
-  const identBuckets = new Map<string, number[]>();
-  cards.forEach((c, idx) => {
-    const k = c.printedJoker || c.rank === 'JOKER' ? 'PJ' : `${c.suit}:${c.rank}`;
-    const list = identBuckets.get(k);
-    if (list) list.push(idx);
-    else identBuckets.set(k, [idx]);
-  });
-  for (const list of identBuckets.values()) {
-    if (list.length >= 3) {
-      tryAdd([list[0], list[1], list[2]], 0, 'PURE_SEQUENCE');
+  // 1. Tunnelas (only in 21-Card Rummy or when ruleset is unspecified)
+  if (!rulesetId || rulesetId.includes('21') || rulesetId === 'RUMMY_21') {
+    const identBuckets = new Map<string, number[]>();
+    cards.forEach((c, idx) => {
+      const k = c.printedJoker || c.rank === 'JOKER' ? 'PJ' : `${c.suit}:${c.rank}`;
+      const list = identBuckets.get(k);
+      if (list) list.push(idx);
+      else identBuckets.set(k, [idx]);
+    });
+    for (const list of identBuckets.values()) {
+      if (list.length >= 3) {
+        tryAdd([list[0], list[1], list[2]], 0, 'PURE_SEQUENCE');
+      }
     }
   }
 
@@ -554,7 +558,7 @@ export function findOptimalMelds(
   });
   const totalJokers = jokerIndices.length;
 
-  const candidates = generateCandidateMelds(cards, wildJoker, jokerMask, totalJokers);
+  const candidates = generateCandidateMelds(cards, wildJoker, jokerMask, totalJokers, rulesetId);
   const { minPure, minTotalSeq, maxPenalty } = getRulesetScoreParams(rulesetId);
 
   let bestPicked: CandidateMeld[] = [];
@@ -712,7 +716,7 @@ export function findOptimalMelds(
       for (let i = 0; i < melds.length; i++) {
         if (meldTypes[i] === 'PURE_SEQUENCE') continue;
         const candidate = [...melds[i], spare];
-        const nextType = evaluateCardGroup(candidate, wildJoker);
+        const nextType = evaluateCardGroup(candidate, wildJoker, rulesetId);
         if (nextType === meldTypes[i]) {
           melds[i] = sortMeldCards(candidate, nextType, wildJoker);
           absorbed = true;
@@ -747,7 +751,7 @@ export function buildSmartSortedGroups(
   const stamp = Date.now().toString(36);
 
   melds.forEach((cards, i) => {
-    result.push(buildGroupFromCards(`grp_meld_${stamp}_${i}`, cards, wildJoker, meldTypes[i]));
+    result.push(buildGroupFromCards(`grp_meld_${stamp}_${i}`, cards, wildJoker, meldTypes[i], rulesetId));
   });
 
   if (leftovers.length > 0) {
@@ -761,17 +765,17 @@ export function buildSmartSortedGroups(
         else buckets.set(key, [c]);
       }
       for (const [key, bCards] of buckets.entries()) {
-        result.push(buildGroupFromCards(`grp_sort_${key}_${stamp}`, bCards, wildJoker));
+        result.push(buildGroupFromCards(`grp_sort_${key}_${stamp}`, bCards, wildJoker, undefined, rulesetId));
       }
     } else {
       // Keep remaining spare jokers ahead of deadwood so newly drawn cards accumulate on the far right
       const spareJokers = leftovers.filter((c) => isJoker(c, wildJoker));
       const deadwoodNaturals = leftovers.filter((c) => !isJoker(c, wildJoker));
       if (spareJokers.length > 0) {
-        result.push(buildGroupFromCards(`grp_jokers_${stamp}`, spareJokers, wildJoker));
+        result.push(buildGroupFromCards(`grp_jokers_${stamp}`, spareJokers, wildJoker, undefined, rulesetId));
       }
       if (deadwoodNaturals.length > 0) {
-        result.push(buildGroupFromCards(`grp_deadwood_${stamp}`, deadwoodNaturals, wildJoker));
+        result.push(buildGroupFromCards(`grp_deadwood_${stamp}`, deadwoodNaturals, wildJoker, undefined, rulesetId));
       }
     }
   }
@@ -835,7 +839,7 @@ export function autoMergeDrawnCards(
       const g = working[i];
       if (g.groupType !== 'INVALID' || g.cards.length >= 6) continue;
       const nextCards = [...g.cards, drawn];
-      const nextType = evaluateCardGroup(nextCards, wildJoker);
+      const nextType = evaluateCardGroup(nextCards, wildJoker, rulesetId);
       const prio = GROUP_PRIORITY[nextType];
       if (prio > bestUpgradePriority) {
         bestUpgradePriority = prio;
@@ -877,6 +881,7 @@ export function autoMergeDrawnCards(
         [...target.cards, drawn],
         wildJoker,
         bestUpgradeType,
+        rulesetId,
       );
       handled = true;
     } else if (extractedMeld) {
@@ -888,7 +893,7 @@ export function autoMergeDrawnCards(
         if (kept.length === 0) {
           working.splice(i, 1);
         } else if (kept.length !== working[i].cards.length) {
-          working[i] = buildGroupFromCards(working[i].id, kept, wildJoker);
+          working[i] = buildGroupFromCards(working[i].id, kept, wildJoker, undefined, rulesetId);
         }
       }
       working.push(
@@ -897,6 +902,7 @@ export function autoMergeDrawnCards(
           extractedMeld.cards,
           wildJoker,
           extractedMeld.type,
+          rulesetId,
         ),
       );
       handled = true;
@@ -913,7 +919,7 @@ export function autoMergeDrawnCards(
         if (g.groupType === 'INVALID') continue;
         const curPrio = GROUP_PRIORITY[g.groupType];
         const nextCards = [...g.cards, drawn];
-        const nextType = evaluateCardGroup(nextCards, wildJoker);
+        const nextType = evaluateCardGroup(nextCards, wildJoker, rulesetId);
         const nextPrio = GROUP_PRIORITY[nextType];
         if (nextPrio < curPrio) continue;
 
@@ -936,6 +942,7 @@ export function autoMergeDrawnCards(
           [...target.cards, drawn],
           wildJoker,
           bestExtType,
+          rulesetId,
         );
         handled = true;
       }
@@ -956,6 +963,8 @@ export function autoMergeDrawnCards(
           target.id,
           [...target.cards, drawn],
           wildJoker,
+          undefined,
+          rulesetId,
         );
       } else {
         working.push(
@@ -963,6 +972,8 @@ export function autoMergeDrawnCards(
             `grp_draw_pool_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
             [drawn],
             wildJoker,
+            undefined,
+            rulesetId,
           ),
         );
       }

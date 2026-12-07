@@ -124,11 +124,6 @@ public final class Pool101Rules implements RummyRules {
     }
 
     @Override
-    public int scoreLosingHand(List<CardInstance> hand, Card cutJoker) {
-        return maximumPenalty;
-    }
-
-    @Override
     public int getRejoinMaxActiveThreshold() {
         return 79;
     }

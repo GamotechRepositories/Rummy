@@ -241,7 +241,7 @@ function autoGroupShowdownCards(
     declaredGroups.every((g) => g.cards && g.cards.length >= 2)
   ) {
     return declaredGroups.map((g) => {
-      const type = evaluateCardGroup(g.cards, wildJoker);
+      const type = evaluateCardGroup(g.cards, wildJoker, isRummy21 ? 'RUMMY_21' : 'POINTS_13');
       return {
         type,
         cards: sortGroupCardsForDisplay(g.cards, type, wildJoker),
@@ -275,12 +275,12 @@ function autoGroupShowdownCards(
       const c1 = groupCards.slice(0, mid);
       const c2 = groupCards.slice(mid);
       [c1, c2].forEach((chunk) => {
-        const type = evaluateCardGroup(chunk, wildJoker);
+        const type = evaluateCardGroup(chunk, wildJoker, isRummy21 ? 'RUMMY_21' : 'POINTS_13');
         const pts = isWinner ? 0 : chunk.reduce((sum, c) => sum + getCardScore(c, wildJoker), 0);
         result.push({ type, cards: sortGroupCardsForDisplay(chunk, type, wildJoker), pts });
       });
     } else {
-      const type = evaluateCardGroup(groupCards, wildJoker);
+      const type = evaluateCardGroup(groupCards, wildJoker, isRummy21 ? 'RUMMY_21' : 'POINTS_13');
       const pts = isWinner ? 0 : groupCards.reduce((sum, c) => sum + getCardScore(c, wildJoker), 0);
       result.push({ type, cards: sortGroupCardsForDisplay(groupCards, type, wildJoker), pts });
     }
@@ -1351,7 +1351,7 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
                       );
                     } else if (submittedMeld && submittedMeld.length > 0) {
                       const mapped = submittedMeld.map((g) => {
-                        const groupType = evaluateCardGroup(g.cards, gameState.cutJoker);
+                        const groupType = evaluateCardGroup(g.cards, gameState.cutJoker, gameState.rulesetId);
                         return {
                           type: groupType,
                           cards: sortGroupCardsForDisplay(g.cards, groupType, gameState.cutJoker),

@@ -163,22 +163,27 @@ public final class BotPlayerAgent implements PlayerAgent {
             int activeOpponents = (int) view.opponents().stream()
                     .filter(o -> o.status() == PlayerStatus.ACTIVE)
                     .count();
+            int contenderCount = 1 + (int) view.opponents().stream()
+                    .filter(o -> !o.isEliminated() && o.status() != PlayerStatus.ELIMINATED)
+                    .count();
+            boolean manualDropAllowed = view.manualDropAllowed()
+                    && (rules == null || rules.isManualDropAllowed(contenderCount));
 
             // Turn-1 smart first drop: (a) multiplayer hopeless brick hand, OR (b) Deals final-deal chip lead lock
-            if (!view.hasTakenFirstTurn() && view.firstDropAvailable() && difficulty == BotDifficulty.HARD) {
+            if (manualDropAllowed && !view.hasTakenFirstTurn() && view.firstDropAvailable() && difficulty == BotDifficulty.HARD) {
                 if (HandEvaluator.shouldTakeFirstDrop(view.hand(), cutCard, rules,
                         view.viewerCumulativeScore(), view.eliminationThreshold(), activeOpponents)) {
                     return new DropCommand(cmdId, view.gameId(), playerId, now);
                 }
                 long chipLead = dealsChipLead(view);
                 if (HandEvaluator.shouldTakeDealsProtectiveDrop(view.hand(), cutCard, rules,
-                        chipLead, view.dealNumber(), view.totalDeals())) {
+                        chipLead, view.dealNumber(), view.totalDeals(), contenderCount)) {
                     return new DropCommand(cmdId, view.gameId(), playerId, now);
                 }
             }
 
             boolean opponentInBustZone = isAnyActiveOpponentInPoolBustZone(view);
-            if (view.hasTakenFirstTurn() && difficulty != BotDifficulty.EASY && !shouldHoldInDeals(view, rules)
+            if (manualDropAllowed && view.hasTakenFirstTurn() && difficulty != BotDifficulty.EASY && !shouldHoldInDeals(view, rules)
                     && !opponentInBustZone) {
                 if (HandEvaluator.shouldTakeMiddleDrop(view.hand(), cutCard, rules, view.viewerCumulativeScore(),
                         view.eliminationThreshold(), botTurnCountInDeal, activeOpponents)

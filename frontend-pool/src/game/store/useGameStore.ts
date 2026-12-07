@@ -125,8 +125,9 @@ function buildVisualGroup(
   cards: CardInstance[],
   wildJoker: CardInstance | null,
   sortCards: boolean,
+  rulesetId?: string,
 ): VisualCardGroup {
-  const groupType = evaluateCardGroup(cards, wildJoker);
+  const groupType = evaluateCardGroup(cards, wildJoker, rulesetId);
   const ordered = sortCards ? sortMeldCards(cards, groupType, wildJoker) : cards;
   return {
     id,
@@ -145,6 +146,7 @@ function buildStagedRightGroups(
   drawnCard: CardInstance,
   wildJoker: CardInstance | null,
   autoSequenceEnabled: boolean,
+  rulesetId?: string,
 ): VisualCardGroup[] {
   const cloned = existingGroups.map((g) => ({
     ...g,
@@ -158,10 +160,10 @@ function buildStagedRightGroups(
     (autoSequenceEnabled || cloned[lastIdx].id.startsWith('grp_draw_pool_'));
   if (canReuseRightGroup) {
     const last = cloned[lastIdx];
-    cloned[lastIdx] = buildVisualGroup(last.id, [...last.cards, drawnCard], wildJoker, false);
+    cloned[lastIdx] = buildVisualGroup(last.id, [...last.cards, drawnCard], wildJoker, false, rulesetId);
     return cloned;
   }
-  cloned.push(buildVisualGroup(`grp_draw_stage_${drawnCard.instanceId}`, [drawnCard], wildJoker, false));
+  cloned.push(buildVisualGroup(`grp_draw_stage_${drawnCard.instanceId}`, [drawnCard], wildJoker, false, rulesetId));
   return cloned;
 }
 
@@ -194,7 +196,7 @@ function organizeHandIntoGroups(
       }
     }
     if (validCards.length > 0) {
-      newGroups.push(buildVisualGroup(g.id, validCards, wildJoker, autoSequenceEnabled));
+      newGroups.push(buildVisualGroup(g.id, validCards, wildJoker, autoSequenceEnabled, rulesetId));
     }
   }
 
@@ -227,6 +229,7 @@ function organizeHandIntoGroups(
         [...last.cards, ...unassigned],
         wildJoker,
         false,
+        rulesetId,
       );
     } else {
       newGroups.push(
@@ -235,6 +238,7 @@ function organizeHandIntoGroups(
           unassigned,
           wildJoker,
           false,
+          rulesetId,
         ),
       );
     }
@@ -251,7 +255,7 @@ function organizeHandIntoGroups(
         {
           id: 'grp_default',
           cards: hand,
-          groupType: evaluateCardGroup(hand, wildJoker),
+          groupType: evaluateCardGroup(hand, wildJoker, rulesetId),
           deadwoodPoints: hand.reduce((acc, c) => acc + getCardScore(c, wildJoker), 0),
         },
       ];
@@ -601,6 +605,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             newlyAdded,
             cutJoker,
             get().autoSequenceEnabled,
+            effectiveRulesetId,
           ),
         };
       }
@@ -671,13 +676,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         }
       }
       if (keptCards.length > 0) {
-        remainingGroups.push(buildVisualGroup(g.id, keptCards, wildJoker, autoSequenceEnabled));
+        remainingGroups.push(buildVisualGroup(g.id, keptCards, wildJoker, autoSequenceEnabled, gameState?.rulesetId));
       }
     }
 
     if (selectedCards.length > 0) {
       remainingGroups.push(
-        buildVisualGroup('grp_' + Date.now(), selectedCards, wildJoker, autoSequenceEnabled),
+        buildVisualGroup('grp_' + Date.now(), selectedCards, wildJoker, autoSequenceEnabled, gameState?.rulesetId),
       );
     }
 
@@ -711,7 +716,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         }
       }
       if (keptCards.length > 0) {
-        remainingGroups.push(buildVisualGroup(g.id, keptCards, wildJoker, autoSequenceEnabled));
+        remainingGroups.push(buildVisualGroup(g.id, keptCards, wildJoker, autoSequenceEnabled, gameState?.rulesetId));
       }
     }
 
@@ -724,6 +729,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           movingCards,
           wildJoker,
           autoSequenceEnabled,
+          gameState?.rulesetId,
         ),
       );
     } else {
@@ -736,6 +742,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             nextCards,
             wildJoker,
             autoSequenceEnabled,
+            gameState?.rulesetId,
           );
           found = true;
           break;
@@ -749,6 +756,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             movingCards,
             wildJoker,
             autoSequenceEnabled,
+            gameState?.rulesetId,
           ),
         );
       }
@@ -779,7 +787,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         return true;
       });
       if (kept.length > 0) {
-        nextGroups.push(buildVisualGroup(g.id, kept, wildJoker, autoSequenceEnabled));
+        nextGroups.push(buildVisualGroup(g.id, kept, wildJoker, autoSequenceEnabled, gameState?.rulesetId));
       }
     }
 

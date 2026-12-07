@@ -662,12 +662,8 @@ public final class TableActor {
                                 synchronized(this) {
                                     if (state.getStatus() == GameStatus.SHOWDOWN) {
                                         Card cutCard = state.getCutJoker() != null ? state.getCutJoker().getCard() : null;
-                                        com.rummy.engine.bot.HandEvaluator.EvaluationResult eval = com.rummy.engine.bot.HandEvaluator.evaluateDeadwood(
-                                                state.requirePlayer(p.getPlayerId()).getHandSnapshot(), cutCard);
-                                        List<com.rummy.engine.rules.CardGroup> submitGroups = new ArrayList<>(eval.meldedGroups());
-                                        if (!eval.deadwoodCards().isEmpty()) {
-                                            submitGroups.add(com.rummy.engine.rules.CardGroup.of(eval.deadwoodCards()));
-                                        }
+                                        List<com.rummy.engine.rules.CardGroup> submitGroups = com.rummy.engine.bot.HandEvaluator.bestGroupingForHand(
+                                                state.requirePlayer(p.getPlayerId()).getHandSnapshot(), cutCard, rules);
                                         SubmitMeldCommand submitCmd = new SubmitMeldCommand(UUID.randomUUID().toString(),
                                                 state.getGameId(), p.getPlayerId(), submitGroups, Instant.now());
                                         processCommand(submitCmd, "BOT_SUBMIT_MELD");
@@ -1882,8 +1878,15 @@ public final class TableActor {
         var playerOpt = state.getPlayer(playerId);
         if (playerOpt.isPresent()) {
             PlayerState p = playerOpt.get();
-            if (p.getStatus() == PlayerStatus.ACTIVE && status == GameStatus.IN_PROGRESS) {
-                processCommand(new DropCommand(reqId, state.getGameId(), playerId, Instant.now(), true), "LEAVE_FORFEIT");
+            if (p.getStatus() == PlayerStatus.ACTIVE) {
+                if (status == GameStatus.IN_PROGRESS) {
+                    processCommand(new DropCommand(reqId, state.getGameId(), playerId, Instant.now(), true), "LEAVE_FORFEIT");
+                } else if (status == GameStatus.SHOWDOWN
+                        && !playerId.equals(state.getWinnerPlayerId())
+                        && !state.getSubmittedMelds().containsKey(playerId)) {
+                    // Voluntary leave before submitting showdown melds is a forfeit (full penalty)
+                    p.markDropped(rules.getMaximumPenalty());
+                }
             }
             GameStatus postDropStatus = state.getStatus();
             boolean deferElimination = (postDropStatus == GameStatus.SHOWDOWN || postDropStatus == GameStatus.DECLARING)
@@ -2002,12 +2005,8 @@ public final class TableActor {
                     }
                     if (p.isBot() && p.getStatus() == PlayerStatus.ACTIVE && !p.getPlayerId().equals(winnerId)
                             && !state.getSubmittedMelds().containsKey(p.getPlayerId())) {
-                        com.rummy.engine.bot.HandEvaluator.EvaluationResult eval =
-                                com.rummy.engine.bot.HandEvaluator.evaluateDeadwood(p.getHandSnapshot(), cutCard);
-                        List<com.rummy.engine.rules.CardGroup> submitGroups = new ArrayList<>(eval.meldedGroups());
-                        if (!eval.deadwoodCards().isEmpty()) {
-                            submitGroups.add(com.rummy.engine.rules.CardGroup.of(eval.deadwoodCards()));
-                        }
+                        List<com.rummy.engine.rules.CardGroup> submitGroups =
+                                com.rummy.engine.bot.HandEvaluator.bestGroupingForHand(p.getHandSnapshot(), cutCard, rules);
                         processCommand(new SubmitMeldCommand(
                                 UUID.randomUUID().toString(),
                                 state.getGameId(),

@@ -175,6 +175,34 @@ final class HandSolver {
         return new Solution(cost, freeMask, packed & 31, pure == 1, sequences >= 2);
     }
 
+    /** Reconstructs optimal meld groups plus one leftover deadwood group (if any) for {@code mask}. */
+    List<CardGroup> bestGroups(int mask) {
+        Solution sol = solve(mask);
+        List<CardGroup> groups = new ArrayList<>();
+        int curMask = mask;
+        int pure = 0;
+        int sequences = 0;
+        while (curMask != 0) {
+            int key = curMask * 6 + pure * 3 + sequences;
+            short action = bestActionMemo[key];
+            int low = Integer.numberOfTrailingZeros(curMask);
+            if (action < 0) {
+                curMask ^= 1 << low;
+            } else {
+                int meld = meldsByLowest[low][action];
+                byte t = meldTypesByLowest[low][action];
+                if (t == PURE) pure = 1;
+                if (t >= IMPURE) sequences = Math.min(2, sequences + 1);
+                groups.add(group(meld));
+                curMask ^= meld;
+            }
+        }
+        if (sol.freeMask() != 0) {
+            groups.add(group(sol.freeMask()));
+        }
+        return groups;
+    }
+
     List<CardInstance> cardsInMask(int subMask) {
         List<CardInstance> out = new ArrayList<>(Integer.bitCount(subMask));
         for (int m = subMask; m != 0; m &= m - 1) {

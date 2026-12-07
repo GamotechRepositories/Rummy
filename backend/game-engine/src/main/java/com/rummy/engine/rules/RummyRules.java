@@ -52,15 +52,17 @@ public interface RummyRules {
     int calculateLosingScore(List<CardGroup> groups, Card cutJoker);
 
     /**
-     * Penalty for a loser's whole hand when another player declares. By default the hand is arranged by
-     * the bots' quick meld finder; Indian 13-card variants override this with the exact best arrangement.
+     * Penalty for a loser's whole hand when another player declares or showdown times out.
+     * Computes the lowest mathematically valid penalty the held cards support (matching Junglee Rummy).
      */
     default int scoreLosingHand(List<CardInstance> hand, Card cutJoker) {
-        HandEvaluator.EvaluationResult eval = HandEvaluator.evaluateDeadwood(hand, cutJoker);
-        List<CardGroup> groups = new ArrayList<>(eval.meldedGroups());
-        if (!eval.deadwoodCards().isEmpty()) {
-            groups.add(CardGroup.of(eval.deadwoodCards()));
+        if (hand == null || hand.isEmpty()) {
+            return 0;
         }
+        if (hand.size() <= 16 && getRequiredPureSequences() < 3) {
+            return ScoreCalculator.bestHandPoints(hand, cutJoker, getMaximumPenalty());
+        }
+        List<CardGroup> groups = HandEvaluator.bestGroupingForHand(hand, cutJoker, this);
         return calculateLosingScore(groups, cutJoker);
     }
 
@@ -107,5 +109,14 @@ public interface RummyRules {
      */
     default int getInitialChipsPerPlayer() {
         return getTotalDeals() * getMaximumPenalty();
+    }
+
+    /**
+     * Whether a voluntary manual drop (non-forfeit) is allowed with {@code nonEliminatedPlayers} contenders.
+     * Matches real Junglee Rummy rules: manual drops are disallowed in 2-player Deals Rummy AND
+     * 2-player Pool Rummy, while allowed in 3-to-6 player Deals/Pool and 2-to-6 player Points / 21-Card Rummy.
+     */
+    default boolean isManualDropAllowed(int nonEliminatedPlayers) {
+        return (!isDealsGame() && !isEliminationGame()) || nonEliminatedPlayers > 2;
     }
 }

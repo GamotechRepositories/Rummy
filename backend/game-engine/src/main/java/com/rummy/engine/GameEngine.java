@@ -450,12 +450,14 @@ public final class GameEngine {
         for (PlayerState opponent : state.getPlayers()) {
             if (!opponent.getPlayerId().equals(state.getWinnerPlayerId()) && opponent.getStatus() == PlayerStatus.ACTIVE) {
                 Card cutCard = state.getCutJoker() != null ? state.getCutJoker().getCard() : null;
+                int bestAuto = rules.scoreLosingHand(opponent.getHandSnapshot(), cutCard);
                 int penalty;
                 if (state.getSubmittedMelds().containsKey(opponent.getPlayerId())) {
-                    penalty = rules.calculateLosingScore(state.getSubmittedMelds().get(opponent.getPlayerId()), cutCard);
+                    int submitted = rules.calculateLosingScore(state.getSubmittedMelds().get(opponent.getPlayerId()), cutCard);
+                    penalty = Math.min(submitted, bestAuto);
                 } else {
-                    // No meld submitted within showdown deadline -> full maximum penalty
-                    penalty = rules.getMaximumPenalty();
+                    // Showdown timed out or client did not submit manually -> auto-score best arrangement
+                    penalty = bestAuto;
                 }
                 opponent.setScore(penalty);
                 opponent.addCumulativeScore(penalty);
@@ -487,6 +489,15 @@ public final class GameEngine {
         PlayerState player = state.requirePlayer(cmd.playerId());
         if (player.getStatus() != PlayerStatus.ACTIVE) {
             return EngineResult.failure(state, "Player is not active");
+        }
+
+        if (!cmd.isForfeit()) {
+            int nonEliminatedContenders = (int) state.getPlayers().stream()
+                    .filter(p -> p.getStatus() != PlayerStatus.ELIMINATED)
+                    .count();
+            if (!rules.isManualDropAllowed(nonEliminatedContenders)) {
+                return EngineResult.failure(state, "Manual drop is not allowed in 2-player Deals or Pool Rummy");
+            }
         }
 
         TurnState turn = state.getTurnState();
