@@ -134,15 +134,16 @@ describe('Card Groups Persistence Across Page Refresh', () => {
   });
 
   it('keeps manual groups intact when page refreshes', () => {
-    useGameStore.setState({ autoSequenceEnabled: false });
     useGameStore.getState().updateGameState(mockGameView);
+    const initialGroupCount = useGameStore.getState().groups.length;
+    expect(initialGroupCount).toBeGreaterThan(1);
 
-    // Select first 3 cards and group them
-    useGameStore.setState({ selectedCardIds: ['c1', 'c2', 'c3'] });
+    // Manually pull c1 (A♠) and c13 (5♣) into a custom group
+    useGameStore.setState({ selectedCardIds: ['c1', 'c13'] });
     useGameStore.getState().groupSelectedCards();
 
     const groupsBeforeRefresh = useGameStore.getState().groups;
-    expect(groupsBeforeRefresh.length).toBe(2);
+    expect(groupsBeforeRefresh.length).toBe(initialGroupCount + 1);
 
     // Simulate page refresh
     useGameStore.setState({
@@ -154,11 +155,10 @@ describe('Card Groups Persistence Across Page Refresh', () => {
     useGameStore.getState().updateGameState(mockGameView);
 
     const groupsAfterRefresh = useGameStore.getState().groups;
-    expect(groupsAfterRefresh.length).toBe(2);
-    // One group should contain c1, c2, c3
+    expect(groupsAfterRefresh.length).toBe(initialGroupCount + 1);
     const customGroup = groupsAfterRefresh.find((g) => g.cards.some((c) => c.instanceId === 'c1'));
     expect(customGroup).toBeDefined();
-    expect(customGroup!.cards.map((c) => c.instanceId)).toEqual(['c1', 'c2', 'c3']);
+    expect(customGroup!.cards.map((c) => c.instanceId)).toEqual(['c1', 'c13']);
   });
 
   it('deals fresh cards cleanly on Deal 2 without retaining Deal 1 groups', () => {

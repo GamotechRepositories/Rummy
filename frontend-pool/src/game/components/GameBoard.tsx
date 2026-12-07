@@ -72,8 +72,6 @@ export const GameBoard: React.FC = () => {
     setLaunchMeta,
     setSessionInvalidInfo,
     playerId,
-    autoSequenceEnabled,
-    toggleAutoSequence,
     tableTransitionMessage,
     insufficientBalanceInfo,
     setInsufficientBalanceInfo,
@@ -901,14 +899,6 @@ export const GameBoard: React.FC = () => {
                       const next = soundEngine.toggleVoice();
                       setVoiceOn(next);
                       soundEngine.play('click');
-                    },
-                  },
-                  {
-                    label: 'Auto Sort',
-                    enabled: autoSequenceEnabled,
-                    onClick: () => {
-                      const next = toggleAutoSequence();
-                      soundEngine.play(next ? 'sort' : 'click');
                     },
                   },
                 ].map(({ label, enabled, onClick }) => (
