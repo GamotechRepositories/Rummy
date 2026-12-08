@@ -245,6 +245,24 @@ class GameSocketClient {
           useGameStore.getState().setLastEventMessage(evt.eventType);
           if (evt.eventType === 'ShowdownStartedEvent' || evt.eventType === 'DeclareAcceptedEvent') {
             soundEngine.play('declare');
+          } else if (evt.eventType === 'DeclareRejectedEvent') {
+            const rejected = msg.payload as { playerId?: string; penaltyPoints?: number };
+            const store = useGameStore.getState();
+            const isMe = rejected.playerId === store.playerId;
+            const penalty = rejected.penaltyPoints ?? 80;
+            const oppName = store.gameState?.opponents?.find((o) => o.playerId === rejected.playerId)?.displayName;
+            const text = isMe
+              ? `Wrong declaration! You lost with ${penalty} pts penalty.`
+              : `${oppName || 'Opponent'} made a wrong declaration (+${penalty} pts).`;
+            if (isMe) {
+              soundEngine.play('error');
+            }
+            store.setErrorMessage(text);
+            setTimeout(() => {
+              if (useGameStore.getState().errorMessage === text) {
+                useGameStore.getState().setErrorMessage(null);
+              }
+            }, 4500);
           } else if (
             evt.eventType === 'GameStartedEvent' ||
             evt.eventType === 'GAME_STARTED' ||

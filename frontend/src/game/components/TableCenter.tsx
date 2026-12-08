@@ -6,6 +6,7 @@ import { Eye } from 'lucide-react';
 import { isDiscardPhase, isDrawPhase } from '../utils/turnPhase';
 import { soundEngine } from '../audio/soundEngine';
 import { DiscardHistoryModal } from './DiscardHistoryModal';
+import { triggerDirectDeclare } from '../utils/declareAction';
 
 const DeckSlotText: React.FC<{ text: string }> = ({ text }) => {
   const vbWidth = Math.max(46, text.length * 8.5);
@@ -32,7 +33,6 @@ export const TableCenter: React.FC = () => {
   const {
     gameState,
     selectedCardIds,
-    setDeclareModalOpen,
     clearSelection,
     dealInProgress,
     pendingDiscardOverlay,
@@ -78,13 +78,7 @@ export const TableCenter: React.FC = () => {
 
   const handleFinishSlotClick = () => {
     if (!canDiscardOrFinish) return;
-    if (selectedCardIds.length === 1) {
-      soundEngine.play('modal');
-      setDeclareModalOpen(true);
-    } else {
-      soundEngine.play('error');
-      alert('Select exactly 1 card from your hand first, then tap here to declare a win.');
-    }
+    triggerDirectDeclare();
   };
 
   const handleDiscardPileDrop = () => {

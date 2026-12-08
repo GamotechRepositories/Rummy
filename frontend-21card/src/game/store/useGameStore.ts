@@ -34,7 +34,6 @@ interface GameStoreState {
   gameSettlement: GameSettlementResult | null;
   groups: VisualCardGroup[];
   selectedCardIds: string[];
-  isDeclareModalOpen: boolean;
   errorMessage: string | null;
   lastEventMessage: string | null;
   lastGameConfig: {
@@ -94,7 +93,6 @@ interface GameStoreState {
   moveCardsToGroup: (cardIds: string[], targetGroupId: string | 'NEW') => void;
   ungroupCard: (cardId: string) => void;
   autoSortHand: () => void;
-  setDeclareModalOpen: (open: boolean) => void;
   setErrorMessage: (msg: string | null) => void;
   setLastEventMessage: (msg: string | null) => void;
   setStartAfterDropQueued: (queued: boolean) => void;
@@ -262,7 +260,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   gameSettlement: null,
   groups: initialGroups,
   selectedCardIds: [],
-  isDeclareModalOpen: false,
   errorMessage: null,
   lastEventMessage: null,
   lastGameConfig: initialLastConfig,
@@ -342,7 +339,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       gameSettlement: null,
       groups: [],
       selectedCardIds: [],
-      isDeclareModalOpen: false,
       errorMessage: null,
       lastEventMessage: null,
       lastKnownHand: [],
@@ -407,7 +403,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       gameSettlement: null,
       groups: [],
       selectedCardIds: [],
-      isDeclareModalOpen: false,
       errorMessage: null,
       lastEventMessage: null,
       lastKnownHand: [],
@@ -568,7 +563,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       gameState: normalizedView,
       groups: updatedGroups,
       selectedCardIds: nextSelected,
-      isDeclareModalOpen: isNewDealOrGame || viewerDropped ? false : get().isDeclareModalOpen,
       lastKnownHand: nextLastKnown,
       dealViewReceivedAtMs: view.gameStatus === 'IN_PROGRESS' ? Date.now() : null,
       pendingDiscardOverlay: isNewDealOrGame || view.gameStatus !== 'IN_PROGRESS' ? null : get().pendingDiscardOverlay,
@@ -597,7 +591,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   groupSelectedCards: () => {
     const { selectedCardIds, groups, gameState, tableId } = get();
     if (gameState?.viewerStatus === 'DROPPED') return;
-    if (selectedCardIds.length === 0) return;
+    if (selectedCardIds.length < 2) return;
 
     const selectedSet = new Set(selectedCardIds);
     const selectedCards: CardInstance[] = [];
@@ -766,7 +760,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({ groups: newGroups, selectedCardIds: [], drawStage: null });
   },
 
-  setDeclareModalOpen: (open) => set({ isDeclareModalOpen: open }),
   setErrorMessage: (msg) => set({ errorMessage: msg }),
   setLastEventMessage: (msg) => set({ lastEventMessage: msg }),
   setStartAfterDropQueued: (queued) => set({ startAfterDropQueued: queued }),

@@ -7,7 +7,6 @@ import { PlayerHand } from './PlayerHand';
 import { ActionControls } from './ActionControls';
 import { DealAnimation, type DealTarget } from './DealAnimation';
 import { TurnCardFlightLayer } from './TurnCardFlightLayer';
-import { DeclareModal } from './DeclareModal';
 import { LogOut, Wifi, AlertCircle, Menu, X, RotateCw, Wallet } from 'lucide-react';
 import { SoundToggle } from './SoundToggle';
 import { FullscreenToggle } from './FullscreenToggle';
@@ -804,8 +803,6 @@ export const GameBoard: React.FC = () => {
           <TurnCardFlightLayer gameState={gameState} dealPlaying={dealPlaying} />
         </div>
       </main>
-
-      <DeclareModal />
 
       <GameResultModal
         isOpen={gameState?.gameStatus === 'COMPLETED'}

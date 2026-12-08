@@ -1,11 +1,32 @@
 import { useCallback, useLayoutEffect, useState } from 'react';
 import { useGameStore } from '../store/useGameStore';
 
-function isPortrait(): boolean {
-  if (typeof window === 'undefined') return false;
-  // Prefer CSS orientation, fall back to geometry (DevTools responsive mode)
-  if (window.matchMedia('(orientation: portrait)').matches) return true;
-  return window.innerHeight > window.innerWidth + 24;
+export function isCompactPlayViewportDimensions(width: number, height: number): boolean {
+  const shortSide = Math.min(width, height);
+  // Typical phone short side, or portrait width under tablet breakpoint
+  return shortSide <= 720 || (width <= 900 && height > width);
+}
+
+export function resolveLandscapeMode(params: {
+  enabled: boolean;
+  width: number;
+  height: number;
+  orientationPortraitMatches: boolean;
+}): {
+  needsRotate: false;
+  shouldSimulateLandscape: boolean;
+  compact: boolean;
+} {
+  if (!params.enabled) {
+    return { needsRotate: false, shouldSimulateLandscape: false, compact: false };
+  }
+  const compact = isCompactPlayViewportDimensions(params.width, params.height);
+  const portrait = params.orientationPortraitMatches || params.height > params.width + 24;
+  return {
+    needsRotate: false,
+    shouldSimulateLandscape: portrait && compact,
+    compact,
+  };
 }
 
 /**
@@ -14,11 +35,7 @@ function isPortrait(): boolean {
  */
 function isCompactPlayViewport(): boolean {
   if (typeof window === 'undefined') return false;
-  const w = window.innerWidth;
-  const h = window.innerHeight;
-  const shortSide = Math.min(w, h);
-  // Typical phone short side, or portrait width under tablet breakpoint
-  return shortSide <= 720 || (w <= 900 && h > w);
+  return isCompactPlayViewportDimensions(window.innerWidth, window.innerHeight);
 }
 
 function isLikelyTouchOrPhone(): boolean {
@@ -103,40 +120,41 @@ export function useRequiresLandscape(enabled: boolean) {
   const setSimulatedLandscape = useGameStore((s) => s.setSimulatedLandscape);
   const toggleFlip = useGameStore((s) => s.toggleSimulatedFlipped);
 
-  const [needsRotate, setNeedsRotate] = useState(() =>
-    Boolean(enabled && isPortrait() && isCompactPlayViewport() && !useGameStore.getState().simulatedLandscape)
-  );
   const [isMobile, setIsMobile] = useState(() => isLikelyTouchOrPhone());
 
-  const recompute = useCallback(() => {
-    if (!enabled) {
-      setNeedsRotate(false);
-      setSimulatedLandscape(false);
-      return;
-    }
+  const initialResolved =
+    typeof window === 'undefined'
+      ? { needsRotate: false as const, shouldSimulateLandscape: false, compact: false }
+      : resolveLandscapeMode({
+          enabled,
+          width: window.innerWidth,
+          height: window.innerHeight,
+          orientationPortraitMatches: window.matchMedia('(orientation: portrait)').matches,
+        });
 
-    const compact = isCompactPlayViewport();
+  const activeSimulated = Boolean(
+    enabled && (simulatedLandscape || initialResolved.shouldSimulateLandscape)
+  );
+
+  const recompute = useCallback(() => {
     const mobileLike = isLikelyTouchOrPhone();
     setIsMobile(mobileLike);
 
-    const currentlyPortrait = isPortrait();
-
-    // If native landscape is active, clear simulated landscape
-    if (!currentlyPortrait) {
+    if (typeof window === 'undefined') {
       setSimulatedLandscape(false);
-      setNeedsRotate(false);
       return;
     }
 
-    // If already in simulated landscape (user tapped Enable landscape with auto-rotate off),
-    // don't show the gate
-    if (useGameStore.getState().simulatedLandscape) {
-      setNeedsRotate(false);
-      return;
-    }
+    const resolved = resolveLandscapeMode({
+      enabled,
+      width: window.innerWidth,
+      height: window.innerHeight,
+      orientationPortraitMatches: window.matchMedia('(orientation: portrait)').matches,
+    });
 
-    // Require landscape for play screens whenever viewport is portrait + compact
-    setNeedsRotate(Boolean(compact));
+    // Auto-rotate portrait compact viewports straight into simulated landscape with no popup;
+    // when native landscape activates (physical rotation / fullscreen lock), clear CSS rotation.
+    setSimulatedLandscape(resolved.shouldSimulateLandscape);
   }, [enabled, setSimulatedLandscape]);
 
   useLayoutEffect(() => {
@@ -159,11 +177,10 @@ export function useRequiresLandscape(enabled: boolean) {
   }, [recompute]);
 
   useLayoutEffect(() => {
-    const activeSimulated = Boolean(enabled && simulatedLandscape);
-    document.body.classList.toggle('landscape-gate-active', Boolean(enabled && needsRotate));
+    document.body.classList.remove('landscape-gate-active');
     document.body.classList.toggle(
       'mobile-landscape-play',
-      Boolean(enabled && isMobile && (!needsRotate || activeSimulated))
+      Boolean(enabled && isMobile)
     );
     document.body.classList.toggle('simulated-landscape', activeSimulated);
     document.body.classList.toggle('simulated-flipped', Boolean(activeSimulated && isFlipped));
@@ -174,32 +191,18 @@ export function useRequiresLandscape(enabled: boolean) {
       document.body.classList.remove('simulated-landscape');
       document.body.classList.remove('simulated-flipped');
     };
-  }, [needsRotate, enabled, isMobile, simulatedLandscape, isFlipped]);
+  }, [enabled, isMobile, activeSimulated, isFlipped]);
 
   const requestLandscape = useCallback(async () => {
-    // 1. Try native fullscreen + orientation lock
     await tryLockLandscape();
-
-    // 2. Wait a tick for browser window resize/orientationchange
     await new Promise((resolve) => setTimeout(resolve, 180));
-
-    // 3. Check if native landscape resolved
-    if (!isPortrait()) {
-      setSimulatedLandscape(false);
-      setNeedsRotate(false);
-      return;
-    }
-
-    // 4. Fallback for Auto-Rotate OFF / iOS / unsupported lock:
-    // Force landscape mode via CSS virtual landscape so user can play immediately!
-    setSimulatedLandscape(true);
-    setNeedsRotate(false);
-  }, [setSimulatedLandscape]);
+    recompute();
+  }, [recompute]);
 
   return {
-    needsRotate,
+    needsRotate: false,
     isMobile,
-    simulatedLandscape,
+    simulatedLandscape: activeSimulated,
     isFlipped,
     toggleFlip,
     requestLandscape,

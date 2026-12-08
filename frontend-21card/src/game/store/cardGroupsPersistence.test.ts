@@ -207,4 +207,15 @@ describe('Card Groups Persistence Across Page Refresh', () => {
     // None of Deal 1 cards should remain
     expect(deal2Cards.some((c) => c.instanceId === 'c1')).toBe(false);
   });
+
+  it('requires at least 2 selected cards before groupSelectedCards creates a group', () => {
+    useGameStore.getState().updateGameState(mockGameView);
+    const before = useGameStore.getState().groups;
+
+    useGameStore.setState({ selectedCardIds: ['c1'] });
+    useGameStore.getState().groupSelectedCards();
+
+    expect(useGameStore.getState().groups).toEqual(before);
+    expect(useGameStore.getState().selectedCardIds).toEqual(['c1']);
+  });
 });

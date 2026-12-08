@@ -352,7 +352,8 @@ public final class GameEngine {
         CardInstance finishCard = player.removeCard(cmd.finishCardInstanceId());
         state.setFinishCard(finishCard);
 
-        DeclarationResult result = rules.validateDeclaration(cmd.groups(), state.getCutJoker().getCard());
+        Card cutCard = state.getCutJoker() != null ? state.getCutJoker().getCard() : null;
+        DeclarationResult result = rules.validateDeclaration(cmd.groups(), cutCard);
 
         List<GameEvent> events = new ArrayList<>();
 
@@ -377,6 +378,7 @@ public final class GameEngine {
             // Invalid / Wrong Declaration
             player.markDropped(rules.getWrongDeclarationPenalty());
             state.addToDiscardPile(finishCard);
+            state.setFinishCard(null);
 
             long declSeq = state.nextSequence();
             String declEventId = UUID.randomUUID().toString();
@@ -384,8 +386,7 @@ public final class GameEngine {
                     cmd.playerId(), finishCard, rules.getWrongDeclarationPenalty(), result.errors()));
 
             // Check if only 1 active player remains after the wrong declaration
-            Optional<PlayerState> nextOpt = state.nextActivePlayer(cmd.playerId());
-            if (nextOpt.isEmpty()) {
+            if (state.activePlayerCount() <= 1) {
                 PlayerState lastPlayer = state.getPlayers().stream()
                         .filter(p -> p.getStatus() == PlayerStatus.ACTIVE)
                         .findFirst()
@@ -393,7 +394,7 @@ public final class GameEngine {
                 return finishGameWithSingleRemainingPlayer(state, lastPlayer, cmd.timestamp(), events);
             }
 
-            PlayerState nextPlayer = nextOpt.get();
+            PlayerState nextPlayer = state.nextActivePlayer(cmd.playerId()).orElseThrow();
             TurnState nextTurn = TurnState.startTurn(turn.getTurnNumber() + 1, nextPlayer.getPlayerId(),
                     cmd.timestamp(), DEFAULT_TURN_TIMEOUT_SECONDS);
             state.setTurnState(nextTurn);

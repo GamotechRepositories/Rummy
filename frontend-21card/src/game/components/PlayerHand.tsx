@@ -1,27 +1,17 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useGameStore } from '../store/useGameStore';
 import { CardView } from './CardView';
-import type { GroupValidationType } from '../types/game';
 import { Plus } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
 import { socketClient } from '../websocket/GameSocketClient';
 import { getTableRotationDegrees, TURN_FLIGHT_MS } from '../utils/dealAnimationGeometry';
-
-const GROUP_LABELS: Record<GroupValidationType, { title: string; color: string }> = {
-  PURE_SEQUENCE: { title: 'Pure', color: '#6ee7b7' },
-  IMPURE_SEQUENCE: { title: 'Run', color: '#fcd34d' },
-  SET: { title: 'Set', color: '#93c5fd' },
-  INVALID: { title: 'Not a group', color: '#e7b2ab' },
-};
+import { computeHandCardMetrics } from '../utils/handCardLayout';
 
 const DND_MIME = 'application/x-rummy-cards';
 const DRAG_THRESHOLD_PX = 10;
 
 // In-memory fallback if browser dataTransfer payload is restricted
 let activeDragCardIds: string[] = [];
-
-/** Visible fraction of each overlapped card. Higher = easier to grab. */
-const SHOW_RATIO = 0.52;
 
 function findDropGroupId(clientX: number, clientY: number): string | 'NEW' | null {
   const stack = document.elementsFromPoint(clientX, clientY);
@@ -74,7 +64,7 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
   const isDealing = arrivingCount !== undefined;
   const displayedGroups = drawStage && !isDealing ? drawStage.stagedGroups : groups;
 
-  // One row of fans on every screen: shrink cards so groups and New group stay visible
+  // One row of fans on every screen: shrink cards cleanly to fit all groups
   useLayoutEffect(() => {
     const tray = trayRef.current;
     if (!tray) return;
@@ -86,20 +76,13 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
       if (trayW < 40) return;
 
       const counts = displayedGroups.map((g) => g.cards.length);
-      const groupCount = Math.max(1, displayedGroups.length);
-      const units = counts.map((n) => 1 + Math.max(0, n - 1) * SHOW_RATIO);
-      const unitSum = units.reduce((sum, n) => sum + n, 0) || 1;
-
-      const newZoneW = 64;
-      const gaps = groupCount * 12;
-      const avail = Math.max(80, trayW - newZoneW - gaps);
-      const widthFit = avail / unitSum;
-
       const stage = tray.closest('.casino-table-stage') as HTMLElement | null;
       const stageH = stage?.clientHeight || window.innerHeight;
-      const cardW = Math.min(72, widthFit, stageH * 0.125);
-      const cardH = Math.round(cardW * 1.4);
-      const overlap = -(cardW * (1 - SHOW_RATIO));
+      const { cardW, cardH, overlap } = computeHandCardMetrics({
+        trayWidth: trayW,
+        stageHeight: stageH,
+        groupLengths: counts,
+      });
 
       tray.style.setProperty('--hand-card-w', `${Math.round(cardW)}px`);
       tray.style.setProperty('--hand-card-h', `${cardH}px`);
@@ -441,7 +424,7 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
     }
   };
 
-  const handleDropOnGroup = (e: React.DragEvent, targetGroupId: string | 'NEW') => {
+  const handleDropOnGroup = (e: React.DragEvent, targetGroupId: string) => {
     e.preventDefault();
     e.stopPropagation();
     const ids = parseDragIds(e);
@@ -488,7 +471,6 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
         )}
 
         {displayedGroups.map((group, groupIdx) => {
-          const label = GROUP_LABELS[group.groupType] ?? GROUP_LABELS.INVALID;
           const isOver = dropTargetId === group.id;
 
           const visibleCards = arrivedCardIds
@@ -516,28 +498,6 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
               onDrop={(e) => handleDropOnGroup(e, group.id)}
             >
               <div
-                className="hand-group-label"
-                style={{
-                  color: label.color,
-                  cursor: canAddHere ? 'pointer' : 'default',
-                }}
-                onClick={(e) => {
-                  if (canAddHere) {
-                    e.stopPropagation();
-                    soundEngine.play('group');
-                    moveCardsToGroup(selectedCardIds, group.id);
-                  }
-                }}
-                title={
-                  canAddHere
-                    ? `Move ${selectedCardIds.length} selected card${selectedCardIds.length > 1 ? 's' : ''} into this group`
-                    : label.title
-                }
-              >
-                <span>{label.title}</span>
-                <span className="hand-group-count">{visibleCards.length}</span>
-              </div>
-              <div
                 className="hand-group-cards"
                 style={{
                   minHeight: 'var(--hand-card-h, 72px)',
@@ -554,8 +514,8 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
                       soundEngine.play('group');
                       moveCardsToGroup(selectedCardIds, group.id);
                     }}
-                    title={`Add ${selectedCardIds.length} selected card${selectedCardIds.length > 1 ? 's' : ''} to ${label.title} (${visibleCards.length})`}
-                    aria-label={`Add selected cards to ${label.title} group`}
+                    title={`Add ${selectedCardIds.length} selected card${selectedCardIds.length > 1 ? 's' : ''} to this group (${visibleCards.length})`}
+                    aria-label="Add selected cards to this group"
                   >
                     <Plus size={12} strokeWidth={3} />
                     <span>Add</span>
@@ -629,34 +589,6 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
             </div>
           );
         })}
-
-        {totalCards > 0 && (
-          <div
-            id="btn-hand-new-group"
-            data-drop-group="NEW"
-            className={`hand-new-group-zone${dropTargetId === 'NEW' ? ' drop-over' : ''}${selectedCardIds.length > 0 ? ' has-selection' : ''}`}
-            onClick={() => {
-              if (selectedCardIds.length > 0) {
-                soundEngine.play('group');
-                moveCardsToGroup(selectedCardIds, 'NEW');
-              }
-            }}
-            onDragOver={(e) => allowDrop(e, 'NEW')}
-            onDragEnter={(e) => allowDrop(e, 'NEW')}
-            onDragLeave={(e) => handleDragLeave(e, 'NEW')}
-            onDrop={(e) => handleDropOnGroup(e, 'NEW')}
-            role="button"
-            tabIndex={0}
-            title={
-              selectedCardIds.length > 0
-                ? `Move ${selectedCardIds.length} selected card${selectedCardIds.length > 1 ? 's' : ''} to new group`
-                : 'Drag cards or select cards and click here to create a new group'
-            }
-          >
-            <Plus size={18} />
-            <span>New group</span>
-          </div>
-        )}
       </div>
     </div>
   );

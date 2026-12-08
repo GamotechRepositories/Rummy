@@ -1002,8 +1002,8 @@ h1, h2, h3, h4, .font-display {
 .table-center-wrap {
   position: absolute;
   left: 50%;
-  /* Mid-felt, slight gap above group cards */
-  top: 51%;
+  /* Balanced mid-felt position, close enough to hand cards without touching dealer hands */
+  top: 48%;
   transform: translate(-50%, -50%);
   z-index: 10;
   margin: 0;
@@ -2127,7 +2127,7 @@ h1, h2, h3, h4, .font-display {
 }
 
 .opponent-seat-pod.pos-bottom-right {
-  top: 58%;
+  top: 53%;
   right: 3%;
   left: auto;
   transform: translateY(-50%);
@@ -2175,7 +2175,7 @@ h1, h2, h3, h4, .font-display {
   gap: 0;
   min-height: 0;
   flex: none;
-  max-height: 48%;
+  max-height: 50%;
   padding: 0;
   background: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.55) 55%, #000 88%);
 }
@@ -2190,16 +2190,16 @@ h1, h2, h3, h4, .font-display {
   min-height: 0;
   flex: 1 1 auto;
   overflow: visible;
-  /* Lift groups onto the green felt, clear of the wood rim */
-  padding-bottom: clamp(8px, 1.4cqh, 14px);
-  transform: translateY(clamp(-36px, -4.5cqh, -12px));
+  /* Sit cleanly above control bar so larger hand cards stay well below center piles */
+  padding-bottom: clamp(4px, 0.8cqh, 10px);
+  transform: translateY(clamp(-18px, -2cqh, -6px));
 }
 
-/* Tablets and phones: sit lower so the groups stay clear of the center piles */
+/* Tablets and phones: sit lower so the larger groups stay clear of the center piles */
 @media (max-width: 1024px), (max-height: 600px) {
   .player-hand {
-    padding-bottom: clamp(4px, 0.8cqh, 10px);
-    transform: translateY(clamp(-14px, -1.6cqh, -4px));
+    padding-bottom: clamp(2px, 0.5cqh, 6px);
+    transform: translateY(clamp(-6px, -0.8cqh, -2px));
   }
 }
 
@@ -2327,7 +2327,7 @@ h1, h2, h3, h4, .font-display {
 .bcb-tools {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: clamp(2px, 0.5cqw, 6px);
   flex-shrink: 0;
   min-width: 0;
@@ -2362,6 +2362,21 @@ h1, h2, h3, h4, .font-display {
 .bcb-tool:disabled {
   opacity: 0.35;
   cursor: default;
+}
+
+.bcb-tool--group-active {
+  min-height: var(--bar-btn-h, 40px);
+  padding: 0 clamp(8px, 1.4cqw, 16px);
+  background: linear-gradient(135deg, #16a34a 0%, #15803d 100%);
+  border: 1px solid #4ade80;
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgba(22, 163, 74, 0.35);
+}
+
+.bcb-tool--group-active:hover:not(:disabled) {
+  background: linear-gradient(135deg, #22c55e 0%, #16a34a 100%);
+  border-color: #86efac;
+  color: #ffffff;
 }
 
 .bcb-tool--autosort {
@@ -2538,7 +2553,7 @@ h1, h2, h3, h4, .font-display {
 .bcb-actions {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: flex-end;
   gap: clamp(4px, 0.8cqw, 10px);
   flex-shrink: 0;
   min-width: 0;
@@ -3305,9 +3320,9 @@ h1, h2, h3, h4, .font-display {
   justify-content: center;
   overflow-x: auto;
   overflow-y: hidden;
-  gap: clamp(6px, 1.2cqw, 14px);
-  /* Room above the fans so a picked card can rise without being clipped */
-  padding: clamp(22px, 8cqh, 36px) 6px 2px;
+  gap: clamp(6px, 1.2cqw, 12px);
+  /* Room above the fans proportional to card height so a picked card can rise cleanly */
+  padding: clamp(14px, calc(var(--hand-card-h, 72px) * 0.34), 52px) 6px 2px;
   flex: 1;
   min-height: 0;
   width: 100%;
@@ -3412,7 +3427,7 @@ h1, h2, h3, h4, .font-display {
   border-radius: 0;
   padding: 0 2px;
   flex: 0 1 auto;
-  max-width: calc(100% - 72px);
+  max-width: 100%;
   min-width: 0;
 }
 
@@ -3563,7 +3578,7 @@ h1, h2, h3, h4, .font-display {
 .player-hand-tray .rummy-card.selected,
 .player-hand-tray .rummy-card.selected:hover {
   animation: none;
-  transform: translateY(calc(var(--hand-card-h, 72px) * -0.38));
+  transform: translateY(calc(var(--hand-card-h, 72px) * -0.3));
   box-shadow: 0 14px 22px rgba(0, 0, 0, 0.55), 0 0 0 2px #f5d76e;
   z-index: 30;
 }
@@ -9350,7 +9365,7 @@ body.mobile-landscape-play .stake-nav--mobile {
   }
 
   .opponent-seat-pod.pos-bottom-right {
-    top: 58%;
+    top: 53%;
     right: 3%;
     left: auto;
     transform: translateY(-50%);
@@ -9361,7 +9376,7 @@ body.mobile-landscape-play .stake-nav--mobile {
   }
 
   .table-center-wrap {
-    top: 51%;
+    top: 46%;
     margin: 0;
     padding: 0;
   }
@@ -9399,7 +9414,7 @@ body.simulated-landscape .opponent-seat-pod.pos-bottom-left {
 }
 
 body.simulated-landscape .opponent-seat-pod.pos-bottom-right {
-  top: 58%;
+  top: 53%;
   right: 3%;
   left: auto;
   transform: translateY(-50%);
@@ -9410,7 +9425,7 @@ body.simulated-landscape .opponent-waiting-pod {
 }
 
 body.simulated-landscape .table-center-wrap {
-  top: 51%;
+  top: 46%;
   margin: 0;
   padding: 0;
 }
@@ -9549,18 +9564,18 @@ body.simulated-landscape {
   }
 
   .table-center-wrap {
-    top: 51%;
+    top: 46%;
     margin: 0;
     max-height: none;
   }
 
   .table-player-station {
-    max-height: 48%;
+    max-height: 50%;
   }
 
   .player-hand {
-    padding-bottom: 4px;
-    transform: translateY(-6px);
+    padding-bottom: 2px;
+    transform: translateY(-2px);
   }
 
   .player-hand .hand-group .rummy-card:hover:not(.selected) {
@@ -9571,7 +9586,7 @@ body.simulated-landscape {
 
   .player-hand-tray .rummy-card.selected,
   .player-hand-tray .rummy-card.selected:hover {
-    transform: translateY(calc(var(--hand-card-h, 72px) * -0.38));
+    transform: translateY(calc(var(--hand-card-h, 72px) * -0.3));
   }
 
   .bottom-control-bar {

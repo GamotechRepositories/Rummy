@@ -203,7 +203,6 @@ export function detectTurnCardTransition(
       ? [
           ...(selfDrawnCard ? [`#card-${selfDrawnCard.instanceId}`] : []),
           '.player-hand-tray .hand-group:last-of-type .hand-card-slot:last-child',
-          '#btn-hand-new-group',
           '#seat-self',
         ]
       : seatSelectorsFor(actorId, isSelf);

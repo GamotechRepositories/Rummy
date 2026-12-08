@@ -43,7 +43,16 @@ export async function toggleFullscreen(): Promise<boolean> {
   };
 
   try {
+    const orientation = screen.orientation as
+      | (ScreenOrientation & { lock?: (mode: string) => Promise<void>; unlock?: () => void })
+      | undefined;
+
     if (isFullscreenActive()) {
+      try {
+        orientation?.unlock?.();
+      } catch {
+        // Ignore on unsupported browsers (iOS Safari / Desktop)
+      }
       if (doc.exitFullscreen) {
         await doc.exitFullscreen();
       } else if (doc.webkitExitFullscreen) {
@@ -63,6 +72,13 @@ export async function toggleFullscreen(): Promise<boolean> {
         await docEl.mozRequestFullScreen();
       } else if (docEl.msRequestFullscreen) {
         await docEl.msRequestFullscreen();
+      }
+      if (document.body.classList.contains('force-landscape-screens')) {
+        try {
+          await orientation?.lock?.('landscape');
+        } catch {
+          // Hardware lock requires fullscreen + mobile support; CSS simulated-landscape handles fallback seamlessly
+        }
       }
       return true;
     }

@@ -7,7 +7,6 @@ import {
   Award,
   Flag,
   ArrowDownToLine,
-  ArrowUpDown,
   Layers,
   XCircle,
   Sparkles,
@@ -17,6 +16,7 @@ import {
 } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
 import { isDiscardPhase, isDrawPhase } from '../utils/turnPhase';
+import { triggerDirectDeclare } from '../utils/declareAction';
 import { calculateHandPenalty, isJoker } from '../rules/clientValidator';
 import { TurnTimerRing } from './TurnTimerRing';
 import { photoForCharacter } from '../utils/avatarUtils';
@@ -30,13 +30,11 @@ export const ActionControls: React.FC = () => {
     tableId,
     gameState,
     selectedCardIds,
-    setDeclareModalOpen,
     clearSelection,
     displayName,
     avatarId,
     groups,
     groupSelectedCards,
-    autoSortHand,
     dealInProgress,
     lastGameConfig,
     currency,
@@ -148,13 +146,7 @@ export const ActionControls: React.FC = () => {
   const tableStake = gameState.stakeTier || lastGameConfig?.entryFee || 0;
 
   const handleOpenDeclare = () => {
-    if (selectedCardIds.length !== 1) return;
-    if (!discardPhase) {
-      soundEngine.play('error');
-      return;
-    }
-    soundEngine.play('modal');
-    setDeclareModalOpen(true);
+    triggerDirectDeclare();
   };
 
   const handleDirectDrop = () => {
@@ -250,168 +242,6 @@ export const ActionControls: React.FC = () => {
   return (
     <div className="table-action-controls">
       <div className="bottom-control-bar">
-        <div className="bcb-tools">
-          {!droppedOut && (
-            <>
-          <button
-            id="btn-group-cards"
-            type="button"
-            className="bcb-tool"
-            onClick={() => {
-              soundEngine.play('group');
-              groupSelectedCards();
-            }}
-            disabled={selectedCardIds.length < 2}
-          >
-            <Layers size={18} />
-            Group{selectedCardIds.length >= 2 ? ` ${selectedCardIds.length}` : ''}
-          </button>
-          <button
-            id="btn-sort-cards"
-            type="button"
-            className="bcb-tool"
-            onClick={() => {
-              soundEngine.play('sort');
-              autoSortHand();
-            }}
-            disabled={!gameState?.hand?.length}
-            title="Sort cards into groups"
-          >
-            <ArrowUpDown size={18} />
-            Sort
-          </button>
-          {selectedCardIds.length > 0 && (
-            <button
-              type="button"
-              className="bcb-tool"
-              onClick={clearSelection}
-              aria-label="Clear selection"
-            >
-              <XCircle size={18} />
-            </button>
-          )}
-            </>
-          )}
-        </div>
-
-        <div className="bcb-player">
-          <div className="bcb-avatar-wrap">
-            {((isMyTurn && !dealInProgress && !viewerIsEliminated) || (gameStatus === 'SHOWDOWN' && !gameState.hasSubmittedMeld && gameState.winnerId !== gameState.viewerPlayerId)) && (
-              <div className="bcb-timer">
-                <TurnTimerRing
-                  turnDeadline={gameStatus === 'SHOWDOWN' ? (gameState.showdownDeadline ?? null) : (gameState.turnDeadline ?? null)}
-                  strokeWidth={4.5}
-                  showBadge={false}
-                  enableTickSound={true}
-                  extraTime={!!gameState.inExtraTime && gameStatus !== 'SHOWDOWN'}
-                />
-              </div>
-            )}
-            <div className={`bcb-avatar${viewerIsWinner ? ' won' : ''}${((isMyTurn && gameStatus === 'IN_PROGRESS') || (gameStatus === 'SHOWDOWN' && !gameState.hasSubmittedMeld && gameState.winnerId !== gameState.viewerPlayerId)) && !dealInProgress && !viewerIsEliminated ? ' on' : ''}${viewerIsEliminated ? ' eliminated' : ''}`}>
-              <img className="bcb-avatar-photo" src={photoForCharacter(avatarId)} alt="" draggable={false} />
-            </div>
-            {isDealer && (
-              <div className="dealer-puck" title="You are the dealer for this deal">
-                D
-              </div>
-            )}
-            {/* Viewer Status Badge (WON, LOST, DROPPED, OUT) - elevated above loader ring */}
-            {viewerIsEliminated ? (
-              <span className="avatar-status-badge avatar-status-badge--out">OUT</span>
-            ) : viewerIsDropped ? (
-              <span className="avatar-status-badge avatar-status-badge--dropped">DROPPED</span>
-            ) : viewerIsWinner ? (
-              <span className="avatar-status-badge avatar-status-badge--won">WON</span>
-            ) : viewerIsLost ? (
-              <span className="avatar-status-badge avatar-status-badge--lost">LOST</span>
-            ) : null}
-          </div>
-          <div className="bcb-player-meta">
-            <div className="bcb-player-name" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <span>{displayName}</span>
-              {isPool && (
-                isDangerZone ? (
-                  <span
-                    className="danger-zone-pill"
-                    style={{
-                      fontSize: '9.5px',
-                      fontWeight: 900,
-                      padding: '1px 6px',
-                      borderRadius: '4px',
-                    }}
-                    title="Danger Zone: One drop or loss will eliminate you!"
-                  >
-                    <span>🔥</span>
-                    <span>DANGER: {viewerCumulative}/{threshold}</span>
-                  </span>
-                ) : (
-                  <span
-                    style={{
-                      fontSize: '9.5px',
-                      fontWeight: 900,
-                      padding: '1px 6px',
-                      borderRadius: '4px',
-                      background: viewerIsEliminated
-                        ? 'rgba(239, 68, 68, 0.25)'
-                        : 'rgba(52, 211, 153, 0.15)',
-                      color: viewerIsEliminated ? '#fca5a5' : '#34d399',
-                      border: `1px solid ${viewerIsEliminated ? '#ef4444' : 'rgba(255,255,255,0.15)'}`,
-                    }}
-                  >
-                    {viewerIsEliminated ? 'OUT' : `${viewerCumulative}/${threshold}`}
-                  </span>
-                )
-              )}
-              {isDeals && viewerChips !== undefined && (
-                <span
-                  style={{
-                    fontSize: '10px',
-                    fontWeight: 900,
-                    padding: '2px 7px',
-                    borderRadius: '5px',
-                    background: 'rgba(251, 191, 36, 0.18)',
-                    color: '#fbbf24',
-                    border: '1px solid rgba(251, 191, 36, 0.45)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '3px',
-                  }}
-                >
-                  <span>🪙</span>
-                  <span>{viewerChips} Chips</span>
-                </span>
-              )}
-            </div>
-            {gameStatus === 'IN_PROGRESS' && viewerIsEliminated && (
-              <div className="bcb-player-stats">
-                <span className="bcb-score" style={{ color: '#ef4444', fontWeight: 900 }}>ELIMINATED</span>
-                <span className="bcb-dot" aria-hidden />
-                <span className="bcb-pure" style={{ color: '#94a3b8' }}>Spectating remaining table</span>
-              </div>
-            )}
-            {gameStatus === 'IN_PROGRESS' && !viewerIsEliminated && droppedOut && (
-              <div className="bcb-player-stats">
-                <span className="bcb-score">{gameState?.viewerScore ?? 0} pts</span>
-                <span className="bcb-dot" aria-hidden />
-                <span className="bcb-pure">Sitting out</span>
-              </div>
-            )}
-            {gameStatus === 'IN_PROGRESS' && !droppedOut && (
-              <div className="bcb-player-stats">
-                <span className={`bcb-score${liveScore === 0 && hasPure ? ' ok' : ''}`}>
-                  {liveScore} pts
-                </span>
-                <span className="bcb-dot" aria-hidden />
-                <span className={`bcb-pure${hasPure ? ' ok' : ''}`}>
-                  {hasPure
-                    ? (isRummy21 ? '3 Pure runs ready' : 'Pure run ready')
-                    : (isRummy21 ? `${pureCount}/3 Pure runs` : 'Need pure run')}
-                </span>
-              </div>
-            )}
-          </div>
-        </div>
-
         <div className="bcb-actions">
           {viewerIsEliminated && (
             <div
@@ -427,7 +257,7 @@ export const ActionControls: React.FC = () => {
           )}
 
           {!viewerIsEliminated && droppedOut && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap' }}>
               <div className="bcb-dropped">Dropped · {gameState?.viewerScore ?? 0} pts · sitting out</div>
               {viewerIsDropped && gameStatus === 'IN_PROGRESS' && (
                 <>
@@ -561,41 +391,15 @@ export const ActionControls: React.FC = () => {
           )}
 
           {gameStatus === 'IN_PROGRESS' && !droppedOut && discardPhase && !dealInProgress && (
-            <>
-              <button
-                id="btn-action-discard"
-                type="button"
-                className="bcb-action bcb-action--danger"
-                onClick={handleDiscard}
-                disabled={selectedCardIds.length !== 1 || isSelectedSameAsDrawnDiscard}
-                title={isSelectedSameAsDrawnDiscard ? 'Cannot discard the card you just picked from discard pile' : undefined}
-              >
-                <Trash2 size={18} />
-                {isSelectedSameAsDrawnDiscard ? 'Cannot Discard' : selectedCardIds.length === 1 ? 'Discard' : 'Select 1'}
-              </button>
-              <button
-                id="btn-action-declare"
-                type="button"
-                className="bcb-action bcb-action--primary"
-                onClick={handleOpenDeclare}
-                disabled={selectedCardIds.length !== 1}
-              >
-                <Award size={18} />
-                Declare
-              </button>
-            </>
-          )}
-
-          {gameStatus === 'IN_PROGRESS' && !droppedOut && !dealInProgress && canManualDrop && (
             <button
-              id="btn-action-drop"
+              id="btn-action-declare"
               type="button"
-              className="bcb-action bcb-action--danger"
-              onClick={handleDirectDrop}
-              disabled={!isMyTurn || !drawPhase}
+              className="bcb-action bcb-action--primary"
+              onClick={handleOpenDeclare}
+              disabled={selectedCardIds.length !== 1}
             >
-              <Flag size={18} />
-              Drop {dropPenaltyPoints}
+              <Award size={18} />
+              Declare
             </button>
           )}
 
@@ -624,7 +428,7 @@ export const ActionControls: React.FC = () => {
                 }
 
                 return (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '16px', flexWrap: 'wrap' }}>
                     <div style={{
                       color: '#ef4444', 
                       fontSize: '14px', 
@@ -656,6 +460,179 @@ export const ActionControls: React.FC = () => {
                 );
               })()}
             </>
+          )}
+        </div>
+
+        <div className="bcb-player">
+          <div className="bcb-avatar-wrap">
+            {((isMyTurn && !dealInProgress && !viewerIsEliminated) || (gameStatus === 'SHOWDOWN' && !gameState.hasSubmittedMeld && gameState.winnerId !== gameState.viewerPlayerId)) && (
+              <div className="bcb-timer">
+                <TurnTimerRing
+                  turnDeadline={gameStatus === 'SHOWDOWN' ? (gameState.showdownDeadline ?? null) : (gameState.turnDeadline ?? null)}
+                  strokeWidth={4.5}
+                  showBadge={false}
+                  enableTickSound={true}
+                  extraTime={!!gameState.inExtraTime && gameStatus !== 'SHOWDOWN'}
+                />
+              </div>
+            )}
+            <div className={`bcb-avatar${viewerIsWinner ? ' won' : ''}${((isMyTurn && gameStatus === 'IN_PROGRESS') || (gameStatus === 'SHOWDOWN' && !gameState.hasSubmittedMeld && gameState.winnerId !== gameState.viewerPlayerId)) && !dealInProgress && !viewerIsEliminated ? ' on' : ''}${viewerIsEliminated ? ' eliminated' : ''}`}>
+              <img className="bcb-avatar-photo" src={photoForCharacter(avatarId)} alt="" draggable={false} />
+            </div>
+            {isDealer && (
+              <div className="dealer-puck" title="You are the dealer for this deal">
+                D
+              </div>
+            )}
+            {/* Viewer Status Badge (WON, LOST, DROPPED, OUT) - elevated above loader ring */}
+            {viewerIsEliminated ? (
+              <span className="avatar-status-badge avatar-status-badge--out">OUT</span>
+            ) : viewerIsDropped ? (
+              <span className="avatar-status-badge avatar-status-badge--dropped">DROPPED</span>
+            ) : viewerIsWinner ? (
+              <span className="avatar-status-badge avatar-status-badge--won">WON</span>
+            ) : viewerIsLost ? (
+              <span className="avatar-status-badge avatar-status-badge--lost">LOST</span>
+            ) : null}
+          </div>
+          <div className="bcb-player-meta">
+            <div className="bcb-player-name" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span>{displayName}</span>
+              {isPool && (
+                isDangerZone ? (
+                  <span
+                    className="danger-zone-pill"
+                    style={{
+                      fontSize: '9.5px',
+                      fontWeight: 900,
+                      padding: '1px 6px',
+                      borderRadius: '4px',
+                    }}
+                    title="Danger Zone: One drop or loss will eliminate you!"
+                  >
+                    <span>🔥</span>
+                    <span>DANGER: {viewerCumulative}/{threshold}</span>
+                  </span>
+                ) : (
+                  <span
+                    style={{
+                      fontSize: '9.5px',
+                      fontWeight: 900,
+                      padding: '1px 6px',
+                      borderRadius: '4px',
+                      background: viewerIsEliminated
+                        ? 'rgba(239, 68, 68, 0.25)'
+                        : 'rgba(52, 211, 153, 0.15)',
+                      color: viewerIsEliminated ? '#fca5a5' : '#34d399',
+                      border: `1px solid ${viewerIsEliminated ? '#ef4444' : 'rgba(255,255,255,0.15)'}`,
+                    }}
+                  >
+                    {viewerIsEliminated ? 'OUT' : `${viewerCumulative}/${threshold}`}
+                  </span>
+                )
+              )}
+              {isDeals && viewerChips !== undefined && (
+                <span
+                  style={{
+                    fontSize: '10px',
+                    fontWeight: 900,
+                    padding: '2px 7px',
+                    borderRadius: '5px',
+                    background: 'rgba(251, 191, 36, 0.18)',
+                    color: '#fbbf24',
+                    border: '1px solid rgba(251, 191, 36, 0.45)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '3px',
+                  }}
+                >
+                  <span>🪙</span>
+                  <span>{viewerChips} Chips</span>
+                </span>
+              )}
+            </div>
+            {gameStatus === 'IN_PROGRESS' && viewerIsEliminated && (
+              <div className="bcb-player-stats">
+                <span className="bcb-score" style={{ color: '#ef4444', fontWeight: 900 }}>ELIMINATED</span>
+                <span className="bcb-dot" aria-hidden />
+                <span className="bcb-pure" style={{ color: '#94a3b8' }}>Spectating remaining table</span>
+              </div>
+            )}
+            {gameStatus === 'IN_PROGRESS' && !viewerIsEliminated && droppedOut && (
+              <div className="bcb-player-stats">
+                <span className="bcb-score">{gameState?.viewerScore ?? 0} pts</span>
+                <span className="bcb-dot" aria-hidden />
+                <span className="bcb-pure">Sitting out</span>
+              </div>
+            )}
+            {gameStatus === 'IN_PROGRESS' && !droppedOut && (
+              <div className="bcb-player-stats">
+                <span className={`bcb-score${liveScore === 0 && hasPure ? ' ok' : ''}`}>
+                  {liveScore} pts
+                </span>
+                <span className="bcb-dot" aria-hidden />
+                <span className={`bcb-pure${hasPure ? ' ok' : ''}`}>
+                  {hasPure
+                    ? (isRummy21 ? '3 Pure seqs ready' : 'Pure seq ready')
+                    : (isRummy21 ? `${pureCount}/3 Pure seqs` : 'Need pure seq')}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="bcb-tools">
+          {!droppedOut && (
+            <>
+          <button
+            id="btn-group-cards"
+            type="button"
+            className={`bcb-tool${selectedCardIds.length >= 2 ? ' bcb-tool--group-active' : ''}`}
+            onClick={() => {
+              soundEngine.play('group');
+              groupSelectedCards();
+            }}
+            disabled={selectedCardIds.length < 2}
+          >
+            <Layers size={18} />
+            Group{selectedCardIds.length >= 2 ? ` ${selectedCardIds.length}` : ''}
+          </button>
+          {selectedCardIds.length > 0 && (
+            <button
+              type="button"
+              className="bcb-tool"
+              onClick={clearSelection}
+              aria-label="Clear selection"
+            >
+              <XCircle size={18} />
+            </button>
+          )}
+            </>
+          )}
+          {gameStatus === 'IN_PROGRESS' && !droppedOut && !discardPhase && !dealInProgress && canManualDrop && (
+            <button
+              id="btn-action-drop"
+              type="button"
+              className="bcb-action bcb-action--danger"
+              onClick={handleDirectDrop}
+              disabled={!isMyTurn || !drawPhase}
+            >
+              <Flag size={18} />
+              Drop {dropPenaltyPoints}
+            </button>
+          )}
+          {gameStatus === 'IN_PROGRESS' && !droppedOut && discardPhase && !dealInProgress && (
+            <button
+              id="btn-action-discard"
+              type="button"
+              className="bcb-action bcb-action--danger"
+              onClick={handleDiscard}
+              disabled={selectedCardIds.length !== 1 || isSelectedSameAsDrawnDiscard}
+              title={isSelectedSameAsDrawnDiscard ? 'Cannot discard the card you just picked from discard pile' : undefined}
+            >
+              <Trash2 size={18} />
+              {isSelectedSameAsDrawnDiscard ? 'Cannot Discard' : selectedCardIds.length === 1 ? 'Discard' : 'Select 1'}
+            </button>
           )}
         </div>
       </div>

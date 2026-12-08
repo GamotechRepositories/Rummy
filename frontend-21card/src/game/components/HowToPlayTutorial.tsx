@@ -42,7 +42,7 @@ const STEPS: Step[] = [
   {
     id: 'groups',
     title: 'Make groups',
-    body: 'A run is same suit in a row (A♥ 2♥ 3♥). A set is same number (7♠ 7♥ 7♦). You need at least one pure run — no jokers.',
+    body: 'A sequence is same suit in a row (A♥ 2♥ 3♥). A set is same number (7♠ 7♥ 7♦). You need at least one pure sequence — no jokers.',
     visual: 'groups',
   },
   {
@@ -54,7 +54,7 @@ const STEPS: Step[] = [
   {
     id: 'declare',
     title: 'How to win',
-    body: 'When all 13 cards are in valid groups (with 1 pure run), select your extra card and tap Declare.',
+    body: 'When all 13 cards are in valid groups (with 1 pure sequence), select your extra card and tap Declare.',
     visual: 'declare',
   },
   {
@@ -121,7 +121,7 @@ function StepVisual({ type }: { type: Step['visual'] }) {
       <div className="tut-visual">
         <div className="tut-group-row">
           <div className="tut-group-block">
-            <span className="tut-badge pure">Pure run ✓</span>
+            <span className="tut-badge pure">Pure ✓</span>
             <div className="tut-cards-row">
               <MiniCard rank="4" suit="♥" delay={0} highlight />
               <MiniCard rank="5" suit="♥" delay={100} highlight />

@@ -175,7 +175,6 @@ describe('detectTurnCardTransition', () => {
     expect(move?.toSelectors).toEqual([
       '#card-C_OPEN_1',
       '.player-hand-tray .hand-group:last-of-type .hand-card-slot:last-child',
-      '#btn-hand-new-group',
       '#seat-self',
     ]);
     expect(move?.faceUpCard?.instanceId).toBe('C_OPEN_1');

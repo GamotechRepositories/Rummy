@@ -1,9 +1,13 @@
 package com.rummy.engine;
 
 import com.rummy.engine.command.*;
+import com.rummy.engine.event.DeclareRejectedEvent;
+import com.rummy.engine.event.GameFinishedEvent;
+import com.rummy.engine.event.TurnChangedEvent;
 import com.rummy.engine.model.*;
 import com.rummy.engine.rules.CardGroup;
 import com.rummy.engine.rules.PointsRummyRules;
+import com.rummy.engine.rules.TwentyOneCardRummyRules;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -330,5 +334,160 @@ class DropAndDeclareRulesTest {
         int score21 = r21.scoreLosingHand(hand21, null);
         assertThat(score21).isEqualTo(80);
         assertThat(score21).isLessThan(120);
+    }
+
+    @Test
+    @DisplayName("2-player wrong declaration immediately loses 80 pts and awards win to opponent")
+    void twoPlayerWrongDeclareImmediatelyEndsGameAndOpponentWins() {
+        GameState state = new GameState("G_WD2", "T_WD2", "POINTS_13", "1.0.0", List.of(), Deck.createStandard13CardDeck());
+        engine.process(state, new JoinCommand("j1", "G_WD2", "P1", "Player1", 0, false, now), rules);
+        engine.process(state, new JoinCommand("j2", "G_WD2", "P2", "Player2", 1, false, now), rules);
+        engine.process(state, new ReadyCommand("r1", "G_WD2", "P1", now), rules);
+        engine.process(state, new ReadyCommand("r2", "G_WD2", "P2", now), rules);
+        engine.process(state, new StartGameCommand("s", "G_WD2", "P1", now), rules);
+
+        String declarerId = state.getTurnState().getCurrentPlayerId();
+        String opponentId = declarerId.equals("P1") ? "P2" : "P1";
+
+        // Force declarer hand to a clearly invalid 13-card hand (no sequences)
+        PlayerState declarer = state.requirePlayer(declarerId);
+        for (CardInstance c : declarer.getHandSnapshot()) declarer.removeCard(c.getInstanceId());
+        List<CardInstance> badHand = List.of(
+                new CardInstance("b1", Card.of(Suit.SPADES, Rank.TWO), 1),
+                new CardInstance("b2", Card.of(Suit.HEARTS, Rank.FOUR), 1),
+                new CardInstance("b3", Card.of(Suit.CLUBS, Rank.SIX), 1),
+                new CardInstance("b4", Card.of(Suit.DIAMONDS, Rank.EIGHT), 1),
+                new CardInstance("b5", Card.of(Suit.SPADES, Rank.TEN), 1),
+                new CardInstance("b6", Card.of(Suit.HEARTS, Rank.QUEEN), 1),
+                new CardInstance("b7", Card.of(Suit.CLUBS, Rank.THREE), 1),
+                new CardInstance("b8", Card.of(Suit.DIAMONDS, Rank.FIVE), 1),
+                new CardInstance("b9", Card.of(Suit.SPADES, Rank.SEVEN), 1),
+                new CardInstance("b10", Card.of(Suit.HEARTS, Rank.NINE), 1),
+                new CardInstance("b11", Card.of(Suit.CLUBS, Rank.JACK), 1),
+                new CardInstance("b12", Card.of(Suit.DIAMONDS, Rank.KING), 1),
+                new CardInstance("b13", Card.of(Suit.SPADES, Rank.ACE), 2));
+        declarer.addCards(badHand);
+
+        assertThat(engine.process(state, new DrawCommand("dr", "G_WD2", declarerId, DrawSource.CLOSED_DECK, now), rules).isSuccess()).isTrue();
+        String finishId = state.getTurnState().getDrawnCardInstanceId();
+
+        EngineResult declRes = engine.process(state,
+                new DeclareCommand("dec", "G_WD2", declarerId, finishId, List.of(CardGroup.of(badHand)), now), rules);
+
+        assertThat(declRes.isSuccess()).isTrue();
+        assertThat(declRes.events()).anyMatch(e -> e instanceof DeclareRejectedEvent dr && dr.penaltyPoints() == 80 && dr.playerId().equals(declarerId));
+        assertThat(declRes.events()).anyMatch(e -> e instanceof GameFinishedEvent gf && gf.winnerPlayerId().equals(opponentId));
+        assertThat(state.getStatus()).isEqualTo(GameStatus.COMPLETED);
+        assertThat(state.getWinnerPlayerId()).isEqualTo(opponentId);
+        assertThat(state.getFinishCard()).isNull();
+        assertThat(state.topDiscard().getInstanceId()).isEqualTo(finishId);
+        assertThat(state.requirePlayer(declarerId).getStatus()).isEqualTo(PlayerStatus.DROPPED);
+        assertThat(state.requirePlayer(declarerId).getScore()).isEqualTo(80);
+        assertThat(state.requirePlayer(declarerId).getCumulativeScore()).isEqualTo(80);
+        assertThat(state.requirePlayer(opponentId).getScore()).isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("2-player 21-card wrong declaration immediately charges 120 pts and awards win to opponent")
+    void twoPlayer21CardWrongDeclareCharges120AndOpponentWins() {
+        var r21 = new TwentyOneCardRummyRules();
+        GameState state = new GameState("G_WD21", "T_WD21", "RUMMY_21", "1.0.0", List.of(),
+                Deck.createMultiPackDeck(3, 1, new java.security.SecureRandom()));
+        engine.process(state, new JoinCommand("j1", "G_WD21", "P1", "Player1", 0, false, now), r21);
+        engine.process(state, new JoinCommand("j2", "G_WD21", "P2", "Player2", 1, false, now), r21);
+        engine.process(state, new ReadyCommand("r1", "G_WD21", "P1", now), r21);
+        engine.process(state, new ReadyCommand("r2", "G_WD21", "P2", now), r21);
+        engine.process(state, new StartGameCommand("s", "G_WD21", "P1", now), r21);
+
+        String declarerId = state.getTurnState().getCurrentPlayerId();
+        String opponentId = declarerId.equals("P1") ? "P2" : "P1";
+
+        PlayerState declarer = state.requirePlayer(declarerId);
+        for (CardInstance c : declarer.getHandSnapshot()) declarer.removeCard(c.getInstanceId());
+        List<CardInstance> bad21 = List.of(
+                new CardInstance("x1", Card.of(Suit.SPADES, Rank.TWO), 1),
+                new CardInstance("x2", Card.of(Suit.SPADES, Rank.FOUR), 1),
+                new CardInstance("x3", Card.of(Suit.SPADES, Rank.SIX), 1),
+                new CardInstance("x4", Card.of(Suit.SPADES, Rank.EIGHT), 1),
+                new CardInstance("x5", Card.of(Suit.SPADES, Rank.TEN), 1),
+                new CardInstance("x6", Card.of(Suit.SPADES, Rank.QUEEN), 1),
+                new CardInstance("x7", Card.of(Suit.HEARTS, Rank.TWO), 1),
+                new CardInstance("x8", Card.of(Suit.HEARTS, Rank.FOUR), 1),
+                new CardInstance("x9", Card.of(Suit.HEARTS, Rank.SIX), 1),
+                new CardInstance("x10", Card.of(Suit.HEARTS, Rank.EIGHT), 1),
+                new CardInstance("x11", Card.of(Suit.HEARTS, Rank.TEN), 1),
+                new CardInstance("x12", Card.of(Suit.HEARTS, Rank.QUEEN), 1),
+                new CardInstance("x13", Card.of(Suit.CLUBS, Rank.THREE), 2),
+                new CardInstance("x14", Card.of(Suit.CLUBS, Rank.FIVE), 2),
+                new CardInstance("x15", Card.of(Suit.CLUBS, Rank.SEVEN), 2),
+                new CardInstance("x16", Card.of(Suit.CLUBS, Rank.NINE), 2),
+                new CardInstance("x17", Card.of(Suit.CLUBS, Rank.JACK), 2),
+                new CardInstance("x18", Card.of(Suit.CLUBS, Rank.KING), 2),
+                new CardInstance("x19", Card.of(Suit.DIAMONDS, Rank.THREE), 3),
+                new CardInstance("x20", Card.of(Suit.DIAMONDS, Rank.FIVE), 3),
+                new CardInstance("x21", Card.of(Suit.DIAMONDS, Rank.SEVEN), 3));
+        declarer.addCards(bad21);
+
+        assertThat(engine.process(state, new DrawCommand("dr", "G_WD21", declarerId, DrawSource.CLOSED_DECK, now), r21).isSuccess()).isTrue();
+        String finishId = state.getTurnState().getDrawnCardInstanceId();
+
+        EngineResult declRes = engine.process(state,
+                new DeclareCommand("dec21", "G_WD21", declarerId, finishId, List.of(CardGroup.of(bad21)), now), r21);
+
+        assertThat(declRes.isSuccess()).isTrue();
+        assertThat(state.getStatus()).isEqualTo(GameStatus.COMPLETED);
+        assertThat(state.getWinnerPlayerId()).isEqualTo(opponentId);
+        assertThat(state.requirePlayer(declarerId).getStatus()).isEqualTo(PlayerStatus.DROPPED);
+        assertThat(state.requirePlayer(declarerId).getScore()).isEqualTo(120);
+        assertThat(state.requirePlayer(opponentId).getScore()).isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("3-player wrong declaration drops declarer with 80 pts and advances turn to next player")
+    void threePlayerWrongDeclareDropsDeclarerAndContinuesGame() {
+        GameState state = startThreePlayers();
+        String declarerId = state.getTurnState().getCurrentPlayerId();
+        PlayerState declarer = state.requirePlayer(declarerId);
+        for (CardInstance c : declarer.getHandSnapshot()) declarer.removeCard(c.getInstanceId());
+        List<CardInstance> badHand = List.of(
+                new CardInstance("c1", Card.of(Suit.SPADES, Rank.TWO), 1),
+                new CardInstance("c2", Card.of(Suit.HEARTS, Rank.FOUR), 1),
+                new CardInstance("c3", Card.of(Suit.CLUBS, Rank.SIX), 1),
+                new CardInstance("c4", Card.of(Suit.DIAMONDS, Rank.EIGHT), 1),
+                new CardInstance("c5", Card.of(Suit.SPADES, Rank.TEN), 1),
+                new CardInstance("c6", Card.of(Suit.HEARTS, Rank.QUEEN), 1),
+                new CardInstance("c7", Card.of(Suit.CLUBS, Rank.THREE), 1),
+                new CardInstance("c8", Card.of(Suit.DIAMONDS, Rank.FIVE), 1),
+                new CardInstance("c9", Card.of(Suit.SPADES, Rank.SEVEN), 1),
+                new CardInstance("c10", Card.of(Suit.HEARTS, Rank.NINE), 1),
+                new CardInstance("c11", Card.of(Suit.CLUBS, Rank.JACK), 1),
+                new CardInstance("c12", Card.of(Suit.DIAMONDS, Rank.KING), 1),
+                new CardInstance("c13", Card.of(Suit.SPADES, Rank.ACE), 2));
+        declarer.addCards(badHand);
+
+        assertThat(engine.process(state, new DrawCommand("dr", "G1", declarerId, DrawSource.CLOSED_DECK, now), rules).isSuccess()).isTrue();
+        String finishId = state.getTurnState().getDrawnCardInstanceId();
+
+        EngineResult declRes = engine.process(state,
+                new DeclareCommand("dec3", "G1", declarerId, finishId, List.of(CardGroup.of(badHand)), now), rules);
+
+        assertThat(declRes.isSuccess()).isTrue();
+        assertThat(declRes.events()).anyMatch(e -> e instanceof DeclareRejectedEvent dr && dr.penaltyPoints() == 80 && dr.playerId().equals(declarerId));
+        assertThat(declRes.events()).anyMatch(e -> e instanceof TurnChangedEvent);
+        assertThat(declRes.events()).noneMatch(e -> e instanceof GameFinishedEvent);
+        assertThat(state.getStatus()).isEqualTo(GameStatus.IN_PROGRESS);
+        assertThat(state.getFinishCard()).isNull();
+        assertThat(state.requirePlayer(declarerId).getStatus()).isEqualTo(PlayerStatus.DROPPED);
+        assertThat(state.requirePlayer(declarerId).getScore()).isEqualTo(80);
+        assertThat(state.getTurnState().getCurrentPlayerId()).isNotEqualTo(declarerId);
+        assertThat(state.getTurnState().getPhase()).isEqualTo(TurnPhase.AWAITING_DRAW);
+
+        // Second player drops -> third survivor wins; wrong declarer keeps 80 pts
+        String secondId = state.getTurnState().getCurrentPlayerId();
+        EngineResult drop2 = engine.process(state, new DropCommand("drp2", "G1", secondId, now), rules);
+        assertThat(drop2.isSuccess()).isTrue();
+        assertThat(state.getStatus()).isEqualTo(GameStatus.COMPLETED);
+        assertThat(state.requirePlayer(state.getWinnerPlayerId()).getScore()).isEqualTo(0);
+        assertThat(state.requirePlayer(declarerId).getScore()).isEqualTo(80);
     }
 }
