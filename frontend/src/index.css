@@ -3717,6 +3717,28 @@ h4,
   z-index: 30;
 }
 
+.hand-card-slot--drop-before::before,
+.hand-card-slot--drop-after::after {
+  content: '';
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 3px;
+  border-radius: 999px;
+  background: #f6dc8a;
+  box-shadow: 0 0 8px rgba(246, 220, 138, 0.95);
+  z-index: 60;
+  pointer-events: none;
+}
+
+.hand-card-slot--drop-before::before {
+  left: -2px;
+}
+
+.hand-card-slot--drop-after::after {
+  right: -2px;
+}
+
 .hand-card-slot--hidden-flight {
   opacity: 0;
   pointer-events: none;

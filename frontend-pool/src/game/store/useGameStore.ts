@@ -90,7 +90,7 @@ interface GameStoreState {
   toggleSelectCard: (cardId: string) => void;
   clearSelection: () => void;
   groupSelectedCards: () => void;
-  moveCardsToGroup: (cardIds: string[], targetGroupId: string | 'NEW') => void;
+  moveCardsToGroup: (cardIds: string[], targetGroupId: string | 'NEW', insertIndex?: number) => void;
   ungroupCard: (cardId: string) => void;
   autoSortHand: () => void;
   setErrorMessage: (msg: string | null) => void;
@@ -628,7 +628,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({ groups: orderedGroups, selectedCardIds: [], drawStage: null });
   },
 
-  moveCardsToGroup: (cardIds, targetGroupId) => {
+  moveCardsToGroup: (cardIds, targetGroupId, insertIndex) => {
     const { groups, gameState, tableId } = get();
     if (gameState?.viewerStatus === 'DROPPED') return;
     if (!cardIds.length) return;
@@ -667,7 +667,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       let found = false;
       for (let i = 0; i < remainingGroups.length; i++) {
         if (remainingGroups[i].id === targetGroupId) {
-          const nextCards = [...remainingGroups[i].cards, ...movingCards];
+          const baseCards = remainingGroups[i].cards;
+          const clampedIdx =
+            typeof insertIndex === 'number' && Number.isFinite(insertIndex)
+              ? Math.max(0, Math.min(Math.round(insertIndex), baseCards.length))
+              : baseCards.length;
+          const nextCards = [
+            ...baseCards.slice(0, clampedIdx),
+            ...movingCards,
+            ...baseCards.slice(clampedIdx),
+          ];
           remainingGroups[i] = buildVisualGroup(
             remainingGroups[i].id,
             nextCards,

@@ -218,4 +218,39 @@ describe('Card Groups Persistence Across Page Refresh', () => {
     expect(useGameStore.getState().groups).toEqual(before);
     expect(useGameStore.getState().selectedCardIds).toEqual(['c1']);
   });
+
+  it('reorders cards within the same group and inserts at target index across groups', () => {
+    useGameStore.setState({
+      gameState: mockGameView,
+      groups: [
+        {
+          id: 'grp_a',
+          cards: [mockHand[0], mockHand[1], mockHand[2]], // c1, c2, c3
+          groupType: 'PURE_SEQUENCE',
+          deadwoodPoints: 0,
+        },
+        {
+          id: 'grp_b',
+          cards: [mockHand[3], mockHand[4]], // c4, c5
+          groupType: 'INVALID',
+          deadwoodPoints: 11,
+        },
+      ],
+    });
+
+    // Move 3rd card (c3) to 2nd position (index 1) within grp_a -> [c1, c3, c2]
+    useGameStore.getState().moveCardsToGroup(['c3'], 'grp_a', 1);
+    let grpA = useGameStore.getState().groups.find((g) => g.id === 'grp_a')!;
+    expect(grpA.cards.map((c) => c.instanceId)).toEqual(['c1', 'c3', 'c2']);
+
+    // Move 1st card (c1) to 2nd position (index 1) within grp_a -> [c3, c1, c2]
+    useGameStore.getState().moveCardsToGroup(['c1'], 'grp_a', 1);
+    grpA = useGameStore.getState().groups.find((g) => g.id === 'grp_a')!;
+    expect(grpA.cards.map((c) => c.instanceId)).toEqual(['c3', 'c1', 'c2']);
+
+    // Move c5 from grp_b into index 1 of grp_a -> [c3, c5, c1, c2]
+    useGameStore.getState().moveCardsToGroup(['c5'], 'grp_a', 1);
+    grpA = useGameStore.getState().groups.find((g) => g.id === 'grp_a')!;
+    expect(grpA.cards.map((c) => c.instanceId)).toEqual(['c3', 'c5', 'c1', 'c2']);
+  });
 });

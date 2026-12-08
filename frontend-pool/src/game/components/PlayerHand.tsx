@@ -12,16 +12,88 @@ const DRAG_THRESHOLD_PX = 10;
 // In-memory fallback if browser dataTransfer payload is restricted
 let activeDragCardIds: string[] = [];
 
-function findDropGroupId(clientX: number, clientY: number): string | 'NEW' | null {
+interface DropTarget {
+  groupId: string | 'NEW';
+  insertIndex?: number;
+}
+
+function findDropTarget(clientX: number, clientY: number, dragIds: string[]): DropTarget | null {
   const stack = document.elementsFromPoint(clientX, clientY);
+  let zone: HTMLElement | null = null;
   for (const el of stack) {
     if (!(el instanceof HTMLElement)) continue;
-    const zone = el.closest('[data-drop-group]') as HTMLElement | null;
-    if (zone?.dataset.dropGroup) {
-      return zone.dataset.dropGroup as string | 'NEW';
+    const match = el.closest('[data-drop-group]') as HTMLElement | null;
+    if (match?.dataset.dropGroup) {
+      zone = match;
+      break;
     }
   }
-  return null;
+  if (!zone?.dataset.dropGroup) return null;
+
+  const groupId = zone.dataset.dropGroup as string | 'NEW';
+  if (groupId === 'NEW') {
+    return { groupId: 'NEW' };
+  }
+
+  const allSlots = Array.from(zone.querySelectorAll<HTMLElement>('.hand-card-slot[data-card-id]'));
+  if (allSlots.length === 0) {
+    return { groupId, insertIndex: 0 };
+  }
+
+  const dragSet = new Set(dragIds);
+  const remainingSlots = allSlots.filter((s) => !dragSet.has(s.dataset.cardId || ''));
+  if (remainingSlots.length === 0) {
+    return { groupId, insertIndex: 0 };
+  }
+
+  // Locate hovered non-dragged slot inside this group
+  let hoveredSlot: HTMLElement | null = null;
+  for (const el of stack) {
+    if (!(el instanceof HTMLElement)) continue;
+    const slot = el.closest('.hand-card-slot[data-card-id]') as HTMLElement | null;
+    if (slot && zone.contains(slot)) {
+      const cid = slot.dataset.cardId || '';
+      if (!dragSet.has(cid)) {
+        hoveredSlot = slot;
+        break;
+      }
+      // Cursor is directly over the dragged card slot itself; check underlying slots next
+    }
+  }
+
+  const dragOrigIdx =
+    dragIds.length === 1 ? allSlots.findIndex((s) => s.dataset.cardId === dragIds[0]) : -1;
+
+  // Single-card intra-group swap/shift: dropping directly onto another card in the same group
+  // places the dragged card at that hovered card's slot position.
+  if (dragOrigIdx >= 0 && hoveredSlot) {
+    const hoveredOrigIdx = allSlots.indexOf(hoveredSlot);
+    const hoveredRemIdx = remainingSlots.indexOf(hoveredSlot);
+    if (hoveredOrigIdx >= 0 && hoveredRemIdx >= 0 && hoveredOrigIdx !== dragOrigIdx) {
+      return {
+        groupId,
+        insertIndex: dragOrigIdx < hoveredOrigIdx ? hoveredRemIdx + 1 : hoveredRemIdx,
+      };
+    }
+  }
+
+  const rotDeg = getTableRotationDegrees();
+  const rad = (rotDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const projectAxis = (x: number, y: number) => (rotDeg === 0 ? x : x * cos + y * sin);
+  const cursorAxis = projectAxis(clientX, clientY);
+
+  let insertIndex = 0;
+  for (const slot of remainingSlots) {
+    const r = slot.getBoundingClientRect();
+    const centerAxis = projectAxis(r.left + r.width / 2, r.top + r.height / 2);
+    if (centerAxis < cursorAxis) {
+      insertIndex++;
+    }
+  }
+
+  return { groupId, insertIndex };
 }
 
 interface PlayerHandProps {
@@ -41,7 +113,8 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
     clearDrawStage,
   } = useGameStore();
 
-  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
+  const [draggingIds, setDraggingIds] = useState<string[]>([]);
   const [touchDragging, setTouchDragging] = useState(false);
   const trayRef = useRef<HTMLDivElement>(null);
   const ghostRef = useRef<HTMLDivElement | null>(null);
@@ -207,23 +280,46 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
     return [cardId];
   };
 
-  const commitMove = (ids: string[], targetGroupId: string | 'NEW') => {
+  const commitMove = (ids: string[], targetGroupId: string | 'NEW', insertIndex?: number) => {
     if (!ids.length) return;
 
     if (targetGroupId !== 'NEW') {
       const currentGroups = useGameStore.getState().groups;
       const target = currentGroups.find((g) => g.id === targetGroupId);
-      if (
-        target &&
-        ids.every((id) => target.cards.some((c) => c.instanceId === id)) &&
-        ids.length === target.cards.length
-      ) {
-        return;
+      if (target) {
+        const idsSet = new Set(ids);
+        if (ids.every((id) => target.cards.some((c) => c.instanceId === id))) {
+          if (ids.length === target.cards.length) {
+            return;
+          }
+          const rem = target.cards.filter((c) => !idsSet.has(c.instanceId));
+          const moving = target.cards.filter((c) => idsSet.has(c.instanceId));
+          const clampedIdx =
+            typeof insertIndex === 'number' && Number.isFinite(insertIndex)
+              ? Math.max(0, Math.min(Math.round(insertIndex), rem.length))
+              : rem.length;
+          const next = [...rem.slice(0, clampedIdx), ...moving, ...rem.slice(clampedIdx)];
+          if (next.every((c, idx) => c.instanceId === target.cards[idx].instanceId)) {
+            return;
+          }
+        }
       }
     }
 
+    const tray = trayRef.current;
+    if (tray) {
+      const rectMap = new Map<string, { left: number; top: number }>();
+      tray.querySelectorAll<HTMLElement>('[data-card-id]').forEach((slot) => {
+        const cid = slot.dataset.cardId;
+        if (!cid) return;
+        const r = slot.getBoundingClientRect();
+        rectMap.set(cid, { left: r.left, top: r.top });
+      });
+      pendingFlipRef.current = { rects: rectMap, drawnCardId: '' };
+    }
+
     soundEngine.play('group');
-    moveCardsToGroup(ids, targetGroupId);
+    moveCardsToGroup(ids, targetGroupId, insertIndex);
   };
 
   const removeGhost = () => {
@@ -257,16 +353,17 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
     pointerDragRef.current = null;
     removeGhost();
     setTouchDragging(false);
-    setDropTargetId(null);
+    setDraggingIds([]);
+    setDropTarget(null);
 
     document.querySelectorAll('.rummy-card.dragging').forEach((el) => {
       el.classList.remove('dragging');
     });
 
     if (drag?.active && dropped) {
-      const target = findDropGroupId(clientX, clientY);
+      const target = findDropTarget(clientX, clientY, drag.ids);
       if (target) {
-        commitMove(drag.ids, target);
+        commitMove(drag.ids, target.groupId, target.insertIndex);
       }
       suppressClickRef.current = true;
       window.setTimeout(() => {
@@ -290,6 +387,7 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
         if (dist < DRAG_THRESHOLD_PX) return;
         drag.active = true;
         setTouchDragging(true);
+        setDraggingIds(drag.ids);
         activeDragCardIds = drag.ids;
         const source = document.getElementById(`card-${drag.cardId}`);
         if (source) {
@@ -300,8 +398,8 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
 
       e.preventDefault();
       moveGhost(e.clientX, e.clientY);
-      const over = findDropGroupId(e.clientX, e.clientY);
-      setDropTargetId(over);
+      const over = findDropTarget(e.clientX, e.clientY, drag.ids);
+      setDropTarget(over);
     };
 
     const onUp = (e: PointerEvent) => {
@@ -383,6 +481,7 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
     }
     const ids = resolveDragIds(cardId);
     activeDragCardIds = ids;
+    setDraggingIds(ids);
     const payload = JSON.stringify(ids);
     try {
       e.dataTransfer.setData(DND_MIME, payload);
@@ -396,7 +495,8 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
 
   const handleCardDragEnd = (e: React.DragEvent) => {
     (e.currentTarget as HTMLElement).classList.remove('dragging');
-    setDropTargetId(null);
+    setDropTarget(null);
+    setDraggingIds([]);
     setTimeout(() => {
       activeDragCardIds = [];
     }, 250);
@@ -421,17 +521,17 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
   const allowDrop = (e: React.DragEvent, targetId: string) => {
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
-    if (dropTargetId !== targetId) {
-      setDropTargetId(targetId);
-    }
+    const ids = parseDragIds(e);
+    const resolved = findDropTarget(e.clientX, e.clientY, ids);
+    setDropTarget(resolved ?? { groupId: targetId });
   };
 
   const handleDragLeave = (e: React.DragEvent, targetId: string) => {
     const related = e.relatedTarget as Node | null;
     const current = e.currentTarget as HTMLElement;
     if (related && current.contains(related)) return;
-    if (dropTargetId === targetId) {
-      setDropTargetId(null);
+    if (dropTarget?.groupId === targetId) {
+      setDropTarget(null);
     }
   };
 
@@ -439,9 +539,15 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
     e.preventDefault();
     e.stopPropagation();
     const ids = parseDragIds(e);
-    setDropTargetId(null);
+    const resolved = findDropTarget(e.clientX, e.clientY, ids);
+    setDropTarget(null);
+    setDraggingIds([]);
     activeDragCardIds = [];
-    commitMove(ids, targetGroupId);
+    commitMove(
+      ids,
+      targetGroupId,
+      resolved?.groupId === targetGroupId ? resolved.insertIndex : undefined,
+    );
   };
 
   const arrivedCardIds = useMemo(() => {
@@ -482,11 +588,25 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
         )}
 
         {displayedGroups.map((group, groupIdx) => {
-          const isOver = dropTargetId === group.id;
+          const isOver = dropTarget?.groupId === group.id;
 
           const visibleCards = arrivedCardIds
             ? group.cards.filter((c) => arrivedCardIds.has(c.instanceId))
             : group.cards;
+          const nonDraggedIds = visibleCards
+            .filter((c) => !draggingIds.includes(c.instanceId))
+            .map((c) => c.instanceId);
+          const dropBeforeCardId =
+            isOver && dropTarget?.insertIndex !== undefined && dropTarget.insertIndex < nonDraggedIds.length
+              ? nonDraggedIds[dropTarget.insertIndex]
+              : null;
+          const dropAfterCardId =
+            isOver &&
+            dropTarget?.insertIndex !== undefined &&
+            dropTarget.insertIndex >= nonDraggedIds.length &&
+            nonDraggedIds.length > 0
+              ? nonDraggedIds[nonDraggedIds.length - 1]
+              : null;
           const allInThisGroup =
             selectedCardIds.length > 0 &&
             selectedCardIds.every((id) => group.cards.some((c) => c.instanceId === id));
@@ -548,6 +668,8 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
                 {visibleCards.map((card, idx) => {
                   const isFlyingDrawn = drawStage?.phase === 'FLYING' && drawStage.cardId === card.instanceId;
                   const isJustLanded = drawStage?.phase === 'RIGHT_HOLD' && drawStage.cardId === card.instanceId;
+                  const isDropBefore = dropBeforeCardId === card.instanceId;
+                  const isDropAfter = dropAfterCardId === card.instanceId;
                   return (
                     <div
                       key={card.instanceId}
@@ -557,6 +679,8 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
                         isDealing ? 'deal-arrive-card' : '',
                         isFlyingDrawn ? 'hand-card-slot--hidden-flight' : '',
                         isJustLanded ? 'hand-card-slot--just-landed' : '',
+                        isDropBefore ? 'hand-card-slot--drop-before' : '',
+                        isDropAfter ? 'hand-card-slot--drop-after' : '',
                       ].filter(Boolean).join(' ')}
                       style={{ marginLeft: idx === 0 ? 0 : 'var(--card-overlap)' }}
                       onPointerDown={(e) => handleCardPointerDown(e, card.instanceId)}
