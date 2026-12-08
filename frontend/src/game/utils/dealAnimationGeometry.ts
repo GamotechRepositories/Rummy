@@ -146,6 +146,22 @@ export function computeDealFlightVectors(
   return next;
 }
 
+export function hasNewlyDroppedOpponent(
+  prev: PlayerGameView | null,
+  next: PlayerGameView | null,
+  dealInProgress = false,
+): boolean {
+  if (!prev || !next || dealInProgress) return false;
+  if (prev.gameStatus !== 'IN_PROGRESS' || next.gameStatus !== 'IN_PROGRESS') return false;
+  if (prev.tableId !== next.tableId || prev.gameId !== next.gameId) return false;
+  if ((prev.dealNumber ?? 1) !== (next.dealNumber ?? 1)) return false;
+  return next.opponents.some((opp) => {
+    if (opp.status !== 'DROPPED') return false;
+    const prevOpp = prev.opponents.find((p) => p.playerId === opp.playerId);
+    return Boolean(prevOpp && prevOpp.status !== 'DROPPED');
+  });
+}
+
 /**
  * Infers a single player draw/discard transition between consecutive IN_PROGRESS views
  * without exposing closed-deck opponents' cards.

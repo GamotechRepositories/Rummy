@@ -5,6 +5,7 @@ import { soundEngine } from '../audio/soundEngine';
 import { CardView } from './CardView';
 import {
   detectTurnCardTransition,
+  hasNewlyDroppedOpponent,
   measurePoint,
   TURN_FLIGHT_MS,
   type TurnCardMove,
@@ -73,28 +74,34 @@ export const TurnCardFlightLayer: React.FC<TurnCardFlightLayerProps> = ({
     }
 
     const isPageHidden = typeof document !== 'undefined' && document.hidden;
-
-    if (
-      !isPageHidden &&
+    const becameMyTurn = Boolean(
       !dealPlaying &&
-      prevView &&
-      prevView.gameStatus === 'IN_PROGRESS' &&
-      prevView.gameId === gameState.gameId &&
-      prevView.dealNumber === gameState.dealNumber
-    ) {
-      const newlyDroppedOpponent = gameState.opponents.some((opp) => {
-        if (opp.status !== 'DROPPED') return false;
-        const prevOpp = prevView.opponents.find((p) => p.playerId === opp.playerId);
-        return Boolean(prevOpp && prevOpp.status !== 'DROPPED');
-      });
-      if (newlyDroppedOpponent) {
-        soundEngine.play('drop');
-        soundEngine.playVoiceClip('dropped');
-      }
+        !isPageHidden &&
+        prevView &&
+        prevView.gameStatus === 'IN_PROGRESS' &&
+        !prevView.isMyTurn &&
+        gameState.isMyTurn &&
+        !gameState.viewerDropped &&
+        !gameState.viewerIsEliminated,
+    );
+
+    const newlyDroppedOpponent =
+      !isPageHidden && !dealPlaying && hasNewlyDroppedOpponent(prevView, gameState, dealPlaying);
+    if (newlyDroppedOpponent) {
+      soundEngine.play('drop');
+      soundEngine.playVoiceClip('dropped');
     }
 
     const move = detectTurnCardTransition(prevView, gameState, dealPlaying);
-    if (!move || isPageHidden) return;
+    if (!move || isPageHidden) {
+      if (newlyDroppedOpponent && becameMyTurn) {
+        soundEngine.playTurnPrompt(true);
+      }
+      return;
+    }
+    if (newlyDroppedOpponent && becameMyTurn && move.kind !== 'DISCARD') {
+      soundEngine.playTurnPrompt(true);
+    }
 
     if (!move.isSelf) {
       const launchSound =
@@ -118,6 +125,12 @@ export const TurnCardFlightLayer: React.FC<TurnCardFlightLayerProps> = ({
       const table = document.getElementById('game-felt-table');
       if (!table) {
         clearDiscardOverlayIfMatching(move);
+        if (move.kind === 'DISCARD' && move.faceUpCard) {
+          soundEngine.playCardCallout(move.faceUpCard, !move.isSelf);
+        }
+        if (becameMyTurn && move.kind === 'DISCARD') {
+          soundEngine.playTurnPrompt(true);
+        }
         return;
       }
 
@@ -125,6 +138,12 @@ export const TurnCardFlightLayer: React.FC<TurnCardFlightLayerProps> = ({
       const to = measurePoint(table, move.toSelectors);
       if (!from || !to) {
         clearDiscardOverlayIfMatching(move);
+        if (move.kind === 'DISCARD' && move.faceUpCard) {
+          soundEngine.playCardCallout(move.faceUpCard, !move.isSelf);
+        }
+        if (becameMyTurn && move.kind === 'DISCARD') {
+          soundEngine.playTurnPrompt(true);
+        }
         return;
       }
 
@@ -163,6 +182,9 @@ export const TurnCardFlightLayer: React.FC<TurnCardFlightLayerProps> = ({
           timeoutsRef.current.delete(revealTimer);
           clearDiscardOverlayIfMatching(move);
           soundEngine.playCardCallout(landedCard, !move.isSelf);
+          if (becameMyTurn) {
+            soundEngine.playTurnPrompt(true);
+          }
         }, Math.max(0, TURN_FLIGHT_MS - 30));
         timeoutsRef.current.add(revealTimer);
       }

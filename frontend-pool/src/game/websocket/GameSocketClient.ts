@@ -13,6 +13,7 @@ import {
   type SessionInvalidDetail,
 } from '../utils/authClient';
 import { clearActiveSessionRemote } from '../utils/sessionResume';
+import { detectTurnCardTransition, hasNewlyDroppedOpponent } from '../utils/dealAnimationGeometry';
 
 class GameSocketClient {
   private ws: WebSocket | null = null;
@@ -225,7 +226,18 @@ class GameSocketClient {
             !next.viewerDropped &&
             !next.viewerIsEliminated
           ) {
-            soundEngine.play('turn');
+            const dealPlaying = useGameStore.getState().dealInProgress;
+            const pageHidden = typeof document !== 'undefined' && document.hidden;
+            const move = detectTurnCardTransition(prev, next, dealPlaying);
+            const opponentDropped = hasNewlyDroppedOpponent(prev, next, dealPlaying);
+            const deferTurnForPrecedingVoice =
+              !dealPlaying &&
+              !pageHidden &&
+              ((move?.kind === 'DISCARD' && !move.isSelf && Boolean(move.faceUpCard)) ||
+                opponentDropped);
+            if (!deferTurnForPrecedingVoice) {
+              soundEngine.play('turn');
+            }
           } else if (
             prev?.gameStatus !== 'SHOWDOWN' &&
             next.gameStatus === 'SHOWDOWN'

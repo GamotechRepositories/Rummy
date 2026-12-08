@@ -73,7 +73,7 @@ class SoundEngine {
   private activeVoiceSource: AudioBufferSourceNode | null = null;
   private activeVoiceAudio: HTMLAudioElement | null = null;
   private activeVoiceBusy = false;
-  private queuedVoice: { slug: string; volume: number } | null = null;
+  private voiceQueue: Array<{ slug: string; volume: number; onPlay?: () => void }> = [];
   private voiceToken = 0;
 
   constructor() {
@@ -155,7 +155,7 @@ class SoundEngine {
   private stopActiveVoice(clearQueue = true): void {
     this.activeVoiceBusy = false;
     if (clearQueue) {
-      this.queuedVoice = null;
+      this.voiceQueue = [];
     }
     if (this.activeVoiceSource) {
       try {
@@ -180,10 +180,10 @@ class SoundEngine {
   }
 
   private flushQueuedVoice(): void {
-    const next = this.queuedVoice;
-    this.queuedVoice = null;
+    const next = this.voiceQueue.shift();
     if (next && !this.muted && this.voiceEnabled) {
-      this.playVoiceClip(next.slug, next.volume);
+      next.onPlay?.();
+      this.playVoiceClip(next.slug, next.volume, false);
     }
   }
 
@@ -239,20 +239,48 @@ class SoundEngine {
     setTimeout(pump, 120);
   }
 
-  /** Queue a voice clip to play immediately if idle, or right after the current callout ends. */
-  queueVoiceClip(slug: string, volume = 0.74): void {
+  /** Queue a voice clip to play immediately if idle, or strictly in FIFO order after current clips. */
+  queueVoiceClip(slug: string, volume = 0.74, onPlay?: () => void): void {
     if (this.muted || !this.voiceEnabled || typeof window === 'undefined') return;
     if (this.activeVoiceBusy || this.activeVoiceSource || this.activeVoiceAudio) {
-      this.queuedVoice = { slug, volume };
+      if (this.voiceQueue.length >= 4) {
+        this.voiceQueue.shift();
+      }
+      this.voiceQueue.push({ slug, volume, onPlay });
       return;
     }
-    this.playVoiceClip(slug, volume);
+    onPlay?.();
+    this.playVoiceClip(slug, volume, false);
   }
 
-  /** Play a pre-recorded dealer voice clip cleanly (cancelling any overlapping callout). */
-  playVoiceClip(slug: string, volume = 0.74): void {
+  /** Play the "Your turn" chime + voice clip, queuing cleanly after any preceding card/drop voice. */
+  playTurnPrompt(queueAfterVoice = false): void {
+    if (this.muted || typeof window === 'undefined') return;
+    const hasPendingVoice =
+      this.voiceEnabled &&
+      (this.activeVoiceBusy ||
+        this.activeVoiceSource !== null ||
+        this.activeVoiceAudio !== null ||
+        this.voiceQueue.length > 0);
+    if (!queueAfterVoice || !hasPendingVoice) {
+      this.play('turn');
+      return;
+    }
+    this.voiceQueue = this.voiceQueue.filter((item) => item.slug !== 'your_turn');
+    this.queueVoiceClip('your_turn', 0.82, () => {
+      if (this.muted) return;
+      const ctx = this.ensureCtx();
+      if (ctx) {
+        if (ctx.state === 'suspended') void ctx.resume();
+        this.chord(ctx, [440, 554], 0.16, 0.08);
+      }
+    });
+  }
+
+  /** Play a pre-recorded dealer voice clip cleanly (optionally clearing pending queued clips). */
+  playVoiceClip(slug: string, volume = 0.74, clearQueue = true): void {
     if (this.muted || !this.voiceEnabled || typeof window === 'undefined') return;
-    this.stopActiveVoice(true);
+    this.stopActiveVoice(clearQueue);
     const token = ++this.voiceToken;
     this.activeVoiceBusy = true;
     const ctx = this.ensureCtx();
