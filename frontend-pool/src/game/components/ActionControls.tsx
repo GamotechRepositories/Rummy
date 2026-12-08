@@ -536,31 +536,19 @@ export const ActionControls: React.FC = () => {
 
         <div className="bcb-tools">
           {!droppedOut && (
-            <>
-          <button
-            id="btn-group-cards"
-            type="button"
-            className={`bcb-tool${selectedCardIds.length >= 2 ? ' bcb-tool--group-active' : ''}`}
-            onClick={() => {
-              soundEngine.play('group');
-              groupSelectedCards();
-            }}
-            disabled={selectedCardIds.length < 2}
-          >
-            <Layers size={18} />
-            Group{selectedCardIds.length >= 2 ? ` ${selectedCardIds.length}` : ''}
-          </button>
-          {selectedCardIds.length > 0 && (
             <button
+              id="btn-group-cards"
               type="button"
-              className="bcb-tool"
-              onClick={clearSelection}
-              aria-label="Clear selection"
+              className={`bcb-tool${selectedCardIds.length >= 2 ? ' bcb-tool--group-active' : ''}`}
+              onClick={() => {
+                soundEngine.play('group');
+                groupSelectedCards();
+              }}
+              disabled={selectedCardIds.length < 2}
             >
-              <XCircle size={18} />
+              <Layers size={18} />
+              Group{selectedCardIds.length >= 2 ? ` ${selectedCardIds.length}` : ''}
             </button>
-          )}
-            </>
           )}
           {gameStatus === 'IN_PROGRESS' && !droppedOut && !discardPhase && !dealInProgress && canManualDrop && (
             <button

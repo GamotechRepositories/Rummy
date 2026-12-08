@@ -3,7 +3,6 @@ import { useGameStore } from '../store/useGameStore';
 import { CardView } from './CardView';
 import { Plus } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
-import { socketClient } from '../websocket/GameSocketClient';
 import { getTableRotationDegrees, TURN_FLIGHT_MS } from '../utils/dealAnimationGeometry';
 import { computeHandCardMetrics } from '../utils/handCardLayout';
 
@@ -61,6 +60,9 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
   } | null>(null);
 
   const wildJoker = gameState?.cutJoker ?? null;
+  const isRummy21 = Boolean(
+    gameState?.rulesetId?.includes('21') || gameState?.rulesetId === 'RUMMY_21',
+  );
   const isDealing = arrivingCount !== undefined;
   const displayedGroups = drawStage && !isDealing ? drawStage.stagedGroups : groups;
 
@@ -76,17 +78,20 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
       if (trayW < 40) return;
 
       const counts = displayedGroups.map((g) => g.cards.length);
+      const totalCards = counts.reduce((sum, n) => sum + n, 0);
       const stage = tray.closest('.casino-table-stage') as HTMLElement | null;
       const stageH = stage?.clientHeight || window.innerHeight;
-      const { cardW, cardH, overlap } = computeHandCardMetrics({
+      const { cardW, cardH, overlap, gapPx } = computeHandCardMetrics({
         trayWidth: trayW,
         stageHeight: stageH,
         groupLengths: counts,
+        is21Card: isRummy21 || totalCards > 15,
       });
 
       tray.style.setProperty('--hand-card-w', `${Math.round(cardW)}px`);
       tray.style.setProperty('--hand-card-h', `${cardH}px`);
       tray.style.setProperty('--card-overlap', `${Math.round(overlap)}px`);
+      tray.style.setProperty('--hand-group-gap', `${gapPx}px`);
     };
 
     fit();
@@ -95,7 +100,7 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
     const stage = tray.closest('.casino-table-stage');
     if (stage) ro.observe(stage);
     return () => ro.disconnect();
-  }, [displayedGroups]);
+  }, [displayedGroups, isRummy21]);
 
   const drawCardId = drawStage?.cardId ?? null;
   const drawPhase = drawStage?.phase ?? null;
@@ -315,13 +320,19 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
       useGameStore.getState().toggleSelectCard(cardId);
     };
 
+    const onCancel = (e: PointerEvent) => {
+      const drag = pointerDragRef.current;
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      endPointerDrag(e.clientX, e.clientY, false);
+    };
+
     window.addEventListener('pointermove', onMove, { passive: false });
     window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('pointercancel', onCancel);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('pointercancel', onCancel);
       removeGhost();
     };
   }, []);
@@ -562,24 +573,6 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
                         if (suppressClickRef.current || dealInProgress) return;
                         soundEngine.play('select');
                         toggleSelectCard(card.instanceId);
-                      }}
-                      onDoubleClick={() => {
-                        const { gameState: gs } = useGameStore.getState();
-                        if (!gs?.isMyTurn) return;
-                        const phase = String(gs.turnPhase || '');
-                        if (phase !== 'DISCARD' && phase !== 'AWAITING_DISCARD') return;
-                        const forbiddenId =
-                          (gs.isDrawnFromDiscard && gs.drawnCardInstanceId)
-                            ? gs.drawnCardInstanceId
-                            : null;
-                        if (forbiddenId && card.instanceId === forbiddenId) {
-                          soundEngine.play('error');
-                          useGameStore.getState().setErrorMessage('Cannot discard the card you just picked from the open discard pile');
-                          return;
-                        }
-                        soundEngine.play('throw');
-                        useGameStore.getState().clearSelection();
-                        socketClient.discard(card.instanceId);
                       }}
                     />
                     </div>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeHandCardMetrics } from './handCardLayout';
+import { computeHandCardMetrics, HAND_CARD_21_SHOW_RATIO } from './handCardLayout';
 
 describe('computeHandCardMetrics', () => {
   it('increases hand card size substantially on mobile rotated landscape while fitting in 1 row', () => {
@@ -36,16 +36,24 @@ describe('computeHandCardMetrics', () => {
     expect(desktop.cardH).toBe(Math.round(122 * 1.48));
   });
 
-  it('fits 21-Card Rummy (22 cards) cleanly inside compact landscape screens', () => {
-    const r21 = computeHandCardMetrics({
+  it('enlarges 21-Card Rummy group cards vertically and horizontally while fitting 1 row cleanly', () => {
+    const mobile21 = computeHandCardMetrics({
       trayWidth: 711,
       stageHeight: 373,
       groupLengths: [4, 4, 3, 4, 4, 3],
     });
+    const laptop21 = computeHandCardMetrics({
+      trayWidth: 960,
+      stageHeight: 540,
+      groupLengths: [3, 3, 3, 2, 5, 1, 4],
+    });
 
-    const units = [4, 4, 3, 4, 4, 3].reduce((acc, n) => acc + 1 + (n - 1) * 0.5, 0);
-    const totalW = units * r21.cardW + 5 * r21.gapPx;
+    const units = [4, 4, 3, 4, 4, 3].reduce((acc, n) => acc + 1 + (n - 1) * HAND_CARD_21_SHOW_RATIO, 0);
+    const totalW = units * mobile21.cardW + 5 * mobile21.gapPx;
     expect(totalW).toBeLessThanOrEqual(711);
-    expect(r21.cardW).toBeGreaterThan(40);
+    expect(mobile21.cardW).toBeGreaterThanOrEqual(50);
+    expect(mobile21.cardH).toBeGreaterThanOrEqual(95);
+    expect(laptop21.cardW).toBeGreaterThanOrEqual(68);
+    expect(laptop21.cardH).toBeGreaterThanOrEqual(130);
   });
 });

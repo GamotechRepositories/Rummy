@@ -3435,7 +3435,7 @@ h4,
   justify-content: center;
   overflow-x: auto;
   overflow-y: hidden;
-  gap: clamp(6px, 1.2cqw, 12px);
+  gap: var(--hand-group-gap, clamp(6px, 1.2cqw, 12px));
   /* Room above the fans proportional to card height so a picked card can rise cleanly */
   padding: clamp(14px, calc(var(--hand-card-h, 72px) * 0.28), 52px) 6px 2px;
   flex: 1;
