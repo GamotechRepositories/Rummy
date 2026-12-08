@@ -428,34 +428,18 @@ export const ActionControls: React.FC = () => {
                 }
 
                 return (
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '16px', flexWrap: 'wrap' }}>
-                    <div style={{
-                      color: '#ef4444', 
-                      fontSize: '14px', 
+                  <div
+                    style={{
+                      color: '#ef4444',
+                      fontSize: '14px',
                       fontWeight: 600,
                       background: 'rgba(239, 68, 68, 0.1)',
                       padding: '6px 12px',
                       borderRadius: '8px',
-                      border: '1px solid rgba(239, 68, 68, 0.3)'
-                    }}>
-                      {declarePlayerName} declared! Group cards quickly!
-                    </div>
-                    <button
-                      id="btn-action-submit-meld"
-                      type="button"
-                      className="bcb-action bcb-action--primary"
-                      onClick={() => {
-                        soundEngine.play('click');
-                        socketClient.submitMeld(groups);
-                      }}
-                      style={{
-                        background: 'linear-gradient(135deg, #3b82f6, #2563eb)',
-                        boxShadow: '0 0 12px rgba(59, 130, 246, 0.45)',
-                      }}
-                    >
-                      <Award size={18} />
-                      Submit Meld
-                    </button>
+                      border: '1px solid rgba(239, 68, 68, 0.3)',
+                    }}
+                  >
+                    {declarePlayerName} declared! Group cards quickly!
                   </div>
                 );
               })()}
@@ -603,6 +587,27 @@ export const ActionControls: React.FC = () => {
               {isSelectedSameAsDrawnDiscard ? 'Cannot Discard' : selectedCardIds.length === 1 ? 'Discard' : 'Select 1'}
             </button>
           )}
+          {gameStatus === 'SHOWDOWN' &&
+            !viewerIsEliminated &&
+            gameState?.winnerId !== gameState?.viewerPlayerId &&
+            !gameState?.hasSubmittedMeld && (
+              <button
+                id="btn-action-submit-meld"
+                type="button"
+                className="bcb-action bcb-action--primary"
+                onClick={() => {
+                  soundEngine.play('click');
+                  socketClient.submitMeld(groups);
+                }}
+                style={{
+                  background: 'linear-gradient(135deg, #3b82f6, #2563eb)',
+                  boxShadow: '0 0 12px rgba(59, 130, 246, 0.45)',
+                }}
+              >
+                <Award size={18} />
+                Submit Meld
+              </button>
+            )}
         </div>
       </div>
 
