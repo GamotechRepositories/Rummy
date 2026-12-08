@@ -416,7 +416,7 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
   const canAutoPlayNext = Boolean(isOpen && isCompleted && !isIntermediateDeal && !isScheduledTournament && !isPrivateRoom);
 
   const [dealCountdown, setDealCountdown] = useState<number>(gameState?.nextDealCountdown ?? 5);
-  const [autoPlayCountdown, setAutoPlayCountdown] = useState<number>(5);
+  const [autoPlayCountdown, setAutoPlayCountdown] = useState<number>(20);
   const [autoPlayPausedReason, setAutoPlayPausedReason] = useState<'cancelled' | 'insufficient-balance' | null>(null);
   const [isStartingNext, setIsStartingNext] = useState(false);
   const autoCancelRef = React.useRef(false);
@@ -427,7 +427,7 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
 
   useEffect(() => {
     autoCancelRef.current = false;
-    setAutoPlayCountdown(5);
+    setAutoPlayCountdown(20);
     setAutoPlayPausedReason(null);
     setIsStartingNext(false);
   }, [matchKey, isOpen]);

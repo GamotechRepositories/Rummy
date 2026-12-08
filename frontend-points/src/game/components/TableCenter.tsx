@@ -107,7 +107,6 @@ export const TableCenter: React.FC = () => {
             {cutJoker && (
               <div className="deck-joker" title="Wild joker">
                 <CardView card={cutJoker} wildJoker={cutJoker} size="small" />
-                <span className="deck-joker-badge">JOKER</span>
               </div>
             )}
             <button

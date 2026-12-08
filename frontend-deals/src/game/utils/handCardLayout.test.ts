@@ -9,8 +9,8 @@ describe('computeHandCardMetrics', () => {
       groupLengths: [4, 3, 4, 2],
     });
 
-    expect(mobile.cardW).toBeGreaterThanOrEqual(60);
-    expect(mobile.cardH).toBeGreaterThanOrEqual(84);
+    expect(mobile.cardW).toBeGreaterThanOrEqual(66);
+    expect(mobile.cardH).toBeGreaterThanOrEqual(98);
 
     // Total width of all 4 groups + gaps fits inside trayWidth without horizontal clipping
     const units = [4, 3, 4, 2].reduce((acc, n) => acc + 1 + (n - 1) * 0.5, 0);
@@ -30,9 +30,10 @@ describe('computeHandCardMetrics', () => {
       groupLengths: [4, 3, 3, 3],
     });
 
-    expect(tablet.cardW).toBeGreaterThan(85);
-    expect(desktop.cardW).toBe(108);
-    expect(desktop.cardH).toBe(Math.round(108 * 1.4));
+    expect(tablet.cardW).toBeGreaterThan(92);
+    expect(tablet.cardH).toBeGreaterThan(135);
+    expect(desktop.cardW).toBe(122);
+    expect(desktop.cardH).toBe(Math.round(122 * 1.48));
   });
 
   it('fits 21-Card Rummy (22 cards) cleanly inside compact landscape screens', () => {

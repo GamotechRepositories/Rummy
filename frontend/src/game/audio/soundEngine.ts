@@ -72,6 +72,8 @@ class SoundEngine {
   private voicePreloadStarted = false;
   private activeVoiceSource: AudioBufferSourceNode | null = null;
   private activeVoiceAudio: HTMLAudioElement | null = null;
+  private activeVoiceBusy = false;
+  private queuedVoice: { slug: string; volume: number } | null = null;
   private voiceToken = 0;
 
   constructor() {
@@ -150,7 +152,11 @@ class SoundEngine {
     return this.voiceEnabled;
   }
 
-  private stopActiveVoice(): void {
+  private stopActiveVoice(clearQueue = true): void {
+    this.activeVoiceBusy = false;
+    if (clearQueue) {
+      this.queuedVoice = null;
+    }
     if (this.activeVoiceSource) {
       try {
         this.activeVoiceSource.onended = null;
@@ -162,12 +168,22 @@ class SoundEngine {
     }
     if (this.activeVoiceAudio) {
       try {
+        this.activeVoiceAudio.onended = null;
+        this.activeVoiceAudio.onerror = null;
         this.activeVoiceAudio.pause();
         this.activeVoiceAudio.currentTime = 0;
       } catch {
         // ignore
       }
       this.activeVoiceAudio = null;
+    }
+  }
+
+  private flushQueuedVoice(): void {
+    const next = this.queuedVoice;
+    this.queuedVoice = null;
+    if (next && !this.muted && this.voiceEnabled) {
+      this.playVoiceClip(next.slug, next.volume);
     }
   }
 
@@ -223,11 +239,22 @@ class SoundEngine {
     setTimeout(pump, 120);
   }
 
+  /** Queue a voice clip to play immediately if idle, or right after the current callout ends. */
+  queueVoiceClip(slug: string, volume = 0.74): void {
+    if (this.muted || !this.voiceEnabled || typeof window === 'undefined') return;
+    if (this.activeVoiceBusy || this.activeVoiceSource || this.activeVoiceAudio) {
+      this.queuedVoice = { slug, volume };
+      return;
+    }
+    this.playVoiceClip(slug, volume);
+  }
+
   /** Play a pre-recorded dealer voice clip cleanly (cancelling any overlapping callout). */
   playVoiceClip(slug: string, volume = 0.74): void {
     if (this.muted || !this.voiceEnabled || typeof window === 'undefined') return;
-    this.stopActiveVoice();
+    this.stopActiveVoice(true);
     const token = ++this.voiceToken;
+    this.activeVoiceBusy = true;
     const ctx = this.ensureCtx();
 
     if (ctx) {
@@ -239,19 +266,39 @@ class SoundEngine {
           this.activeVoiceSource = src;
           src.onended = () => {
             if (this.activeVoiceSource === src) this.activeVoiceSource = null;
+            if (token === this.voiceToken) {
+              this.activeVoiceBusy = false;
+              this.flushQueuedVoice();
+            }
           };
+        } else {
+          this.activeVoiceBusy = false;
+          this.flushQueuedVoice();
         }
         return;
       }
 
       void this.loadVoiceBuffer(slug, ctx).then((decoded) => {
-        if (!decoded || token !== this.voiceToken || this.muted || !this.voiceEnabled) return;
+        if (!decoded || token !== this.voiceToken || this.muted || !this.voiceEnabled) {
+          if (token === this.voiceToken) {
+            this.activeVoiceBusy = false;
+            this.flushQueuedVoice();
+          }
+          return;
+        }
         const src = this.playBuffer(decoded, { volume });
         if (src) {
           this.activeVoiceSource = src;
           src.onended = () => {
             if (this.activeVoiceSource === src) this.activeVoiceSource = null;
+            if (token === this.voiceToken) {
+              this.activeVoiceBusy = false;
+              this.flushQueuedVoice();
+            }
           };
+        } else {
+          this.activeVoiceBusy = false;
+          this.flushQueuedVoice();
         }
       });
       return;
@@ -262,18 +309,33 @@ class SoundEngine {
         const audio = new Audio(`/sounds/voice/${encodeURIComponent(slug)}.mp3`);
         audio.volume = Math.max(0, Math.min(1, volume));
         this.activeVoiceAudio = audio;
-        void audio.play().catch(() => {});
+        const finishAudio = () => {
+          if (this.activeVoiceAudio === audio) this.activeVoiceAudio = null;
+          if (token === this.voiceToken) {
+            this.activeVoiceBusy = false;
+            this.flushQueuedVoice();
+          }
+        };
+        audio.onended = finishAudio;
+        audio.onerror = finishAudio;
+        void audio.play().catch(finishAudio);
       } catch {
-        // ignore
+        this.activeVoiceBusy = false;
       }
+    } else {
+      this.activeVoiceBusy = false;
     }
   }
 
   /** Speak the thrown/discarded card aloud (e.g. "Ace of Spades", "Joker"). */
-  playCardCallout(card: CardInstance | null | undefined): void {
+  playCardCallout(card: CardInstance | null | undefined, waitIfBusy = false): void {
     const slug = resolveCardVoiceSlug(card);
     if (slug) {
-      this.playVoiceClip(slug, 0.76);
+      if (waitIfBusy) {
+        this.queueVoiceClip(slug, 0.72);
+      } else {
+        this.playVoiceClip(slug, 0.76);
+      }
     }
   }
 
@@ -587,6 +649,7 @@ class SoundEngine {
     const now = performance.now();
     if (now - this.lastWinPlay < 2500) return;
     this.lastWinPlay = now;
+    this.stopActiveVoice(true);
 
     const ctx = this.ensureCtx();
     if (ctx && ctx.state === 'suspended') void ctx.resume();
@@ -621,6 +684,7 @@ class SoundEngine {
     const now = performance.now();
     if (now - this.lastLosePlay < 2500) return;
     this.lastLosePlay = now;
+    this.stopActiveVoice(true);
 
     const ctx = this.ensureCtx();
     if (ctx && ctx.state === 'suspended') void ctx.resume();
@@ -656,6 +720,7 @@ class SoundEngine {
     const now = performance.now();
     if (now - this.lastDeclarePlay < 3000) return;
     this.lastDeclarePlay = now;
+    this.stopActiveVoice(true);
 
     const ctx = this.ensureCtx();
     if (ctx && ctx.state === 'suspended') void ctx.resume();
@@ -687,11 +752,13 @@ class SoundEngine {
     // Debounce rapid identical sound triggers
     const lastTime = this.lastSoundTimes[name] ?? 0;
     const cooldown =
-      name === 'draw' || name === 'discard' || name === 'throw' || name === 'land' || name === 'pickOpen'
-        ? 120
-        : name === 'tick'
-          ? 30
-          : 40;
+      name === 'turn'
+        ? 350
+        : name === 'draw' || name === 'discard' || name === 'throw' || name === 'land' || name === 'pickOpen'
+          ? 120
+          : name === 'tick'
+            ? 30
+            : 40;
     if (now - lastTime < cooldown) return;
     this.lastSoundTimes[name] = now;
 
@@ -731,7 +798,8 @@ class SoundEngine {
         this.playCardFan();
         break;
       case 'turn':
-        this.chord(ctx, [440, 554], 0.18, 0.09);
+        this.chord(ctx, [440, 554], 0.16, 0.08);
+        this.playVoiceClip('your_turn', 0.82);
         break;
       case 'win':
         this.playWin();

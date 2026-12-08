@@ -162,7 +162,7 @@ export const TurnCardFlightLayer: React.FC<TurnCardFlightLayerProps> = ({
         const revealTimer = window.setTimeout(() => {
           timeoutsRef.current.delete(revealTimer);
           clearDiscardOverlayIfMatching(move);
-          soundEngine.playCardCallout(landedCard);
+          soundEngine.playCardCallout(landedCard, !move.isSelf);
         }, Math.max(0, TURN_FLIGHT_MS - 30));
         timeoutsRef.current.add(revealTimer);
       }

@@ -19,9 +19,9 @@ const VOICE_RANKS = [
 const VOICE_SUITS = ['SPADES', 'HEARTS', 'DIAMONDS', 'CLUBS'] as const;
 
 export const VOICE_EXTRA_SLUGS = [
+  'your_turn',
   'joker',
   'printed_joker',
-  'your_turn',
   'dropped',
   'pure_sequence',
   'one_card_left',

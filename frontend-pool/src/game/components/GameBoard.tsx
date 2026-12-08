@@ -144,10 +144,14 @@ export const GameBoard: React.FC = () => {
   } | null>(null);
 
   React.useEffect(() => {
-    if (gameState?.gameStatus === 'IN_PROGRESS' && !dealPlaying) {
+    if (
+      gameState?.gameStatus === 'WAITING_FOR_PLAYERS' ||
+      gameState?.gameStatus === 'DEALING' ||
+      gameState?.gameStatus === 'IN_PROGRESS'
+    ) {
       soundEngine.preloadVoicePack();
     }
-  }, [gameState?.gameStatus, dealPlaying]);
+  }, [gameState?.gameStatus]);
 
   React.useEffect(() => {
     if (!gameState || gameState.gameStatus !== 'IN_PROGRESS' || dealPlaying || gameState.viewerDropped) {

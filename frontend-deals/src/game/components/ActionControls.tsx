@@ -463,7 +463,42 @@ export const ActionControls: React.FC = () => {
           )}
         </div>
 
-        <div className="bcb-player">
+        <div className={`bcb-player${isDangerZone ? ' bcb-player--danger' : ''}`}>
+          <div className="bcb-wing bcb-wing--left">
+            {isPool ? (
+              isDangerZone ? (
+                <span
+                  className="bcb-wing-stat bcb-wing-stat--danger"
+                  title="Danger Zone: One drop or loss will eliminate you!"
+                >
+                  <span className="bcb-wing-label">PTS:</span>
+                  <span className="bcb-wing-val">🔥 {viewerCumulative}/{threshold}</span>
+                </span>
+              ) : (
+                <span
+                  className={`bcb-wing-stat${viewerIsEliminated ? ' bcb-wing-stat--danger' : ''}`}
+                  title="Cumulative pool score"
+                >
+                  <span className="bcb-wing-label">PTS:</span>
+                  <span className="bcb-wing-val">
+                    {viewerIsEliminated ? 'OUT' : `${viewerCumulative}/${threshold}`}
+                  </span>
+                </span>
+              )
+            ) : isDeals && viewerChips !== undefined ? (
+              <span className="bcb-wing-stat bcb-wing-stat--gold" title="Deal chips balance">
+                <span className="bcb-wing-label">Chips:</span>
+                <span className="bcb-wing-val">{viewerChips}</span>
+              </span>
+            ) : gameStatus === 'IN_PROGRESS' ? (
+              <span className={`bcb-wing-stat${liveScore === 0 && hasPure && !droppedOut ? ' ok' : ''}`}>
+                <span className="bcb-wing-label">PTS:</span>
+                <span className="bcb-wing-val">
+                  {viewerIsEliminated ? 'OUT' : droppedOut ? (gameState?.viewerScore ?? 0) : liveScore}
+                </span>
+              </span>
+            ) : null}
+          </div>
           <div className="bcb-avatar-wrap">
             {((isMyTurn && !dealInProgress && !viewerIsEliminated) || (gameStatus === 'SHOWDOWN' && !gameState.hasSubmittedMeld && gameState.winnerId !== gameState.viewerPlayerId)) && (
               <div className="bcb-timer">
@@ -495,88 +530,22 @@ export const ActionControls: React.FC = () => {
               <span className="avatar-status-badge avatar-status-badge--lost">LOST</span>
             ) : null}
           </div>
-          <div className="bcb-player-meta">
-            <div className="bcb-player-name" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <span>{displayName}</span>
-              {isPool && (
-                isDangerZone ? (
-                  <span
-                    className="danger-zone-pill"
-                    style={{
-                      fontSize: '9.5px',
-                      fontWeight: 900,
-                      padding: '1px 6px',
-                      borderRadius: '4px',
-                    }}
-                    title="Danger Zone: One drop or loss will eliminate you!"
-                  >
-                    <span>🔥</span>
-                    <span>DANGER: {viewerCumulative}/{threshold}</span>
-                  </span>
-                ) : (
-                  <span
-                    style={{
-                      fontSize: '9.5px',
-                      fontWeight: 900,
-                      padding: '1px 6px',
-                      borderRadius: '4px',
-                      background: viewerIsEliminated
-                        ? 'rgba(239, 68, 68, 0.25)'
-                        : 'rgba(52, 211, 153, 0.15)',
-                      color: viewerIsEliminated ? '#fca5a5' : '#34d399',
-                      border: `1px solid ${viewerIsEliminated ? '#ef4444' : 'rgba(255,255,255,0.15)'}`,
-                    }}
-                  >
-                    {viewerIsEliminated ? 'OUT' : `${viewerCumulative}/${threshold}`}
-                  </span>
-                )
-              )}
-              {isDeals && viewerChips !== undefined && (
-                <span
-                  style={{
-                    fontSize: '10px',
-                    fontWeight: 900,
-                    padding: '2px 7px',
-                    borderRadius: '5px',
-                    background: 'rgba(251, 191, 36, 0.18)',
-                    color: '#fbbf24',
-                    border: '1px solid rgba(251, 191, 36, 0.45)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '3px',
-                  }}
-                >
-                  <span>🪙</span>
-                  <span>{viewerChips} Chips</span>
+          <div className="bcb-wing bcb-wing--right">
+            {gameStatus === 'IN_PROGRESS' && viewerIsEliminated ? (
+              <span className="bcb-wing-stat bcb-wing-stat--danger">
+                <span className="bcb-wing-val">ELIMINATED</span>
+              </span>
+            ) : (isPool || isDeals) ? (
+              gameStatus === 'IN_PROGRESS' ? (
+                <span className={`bcb-wing-stat${!droppedOut && liveScore === 0 && hasPure ? ' ok' : ''}`}>
+                  <span className="bcb-wing-label">Score:</span>
+                  <span className="bcb-wing-val">{droppedOut ? (gameState?.viewerScore ?? 0) : liveScore}</span>
                 </span>
-              )}
-            </div>
-            {gameStatus === 'IN_PROGRESS' && viewerIsEliminated && (
-              <div className="bcb-player-stats">
-                <span className="bcb-score" style={{ color: '#ef4444', fontWeight: 900 }}>ELIMINATED</span>
-                <span className="bcb-dot" aria-hidden />
-                <span className="bcb-pure" style={{ color: '#94a3b8' }}>Spectating remaining table</span>
-              </div>
-            )}
-            {gameStatus === 'IN_PROGRESS' && !viewerIsEliminated && droppedOut && (
-              <div className="bcb-player-stats">
-                <span className="bcb-score">{gameState?.viewerScore ?? 0} pts</span>
-                <span className="bcb-dot" aria-hidden />
-                <span className="bcb-pure">Sitting out</span>
-              </div>
-            )}
-            {gameStatus === 'IN_PROGRESS' && !droppedOut && (
-              <div className="bcb-player-stats">
-                <span className={`bcb-score${liveScore === 0 && hasPure ? ' ok' : ''}`}>
-                  {liveScore} pts
-                </span>
-                <span className="bcb-dot" aria-hidden />
-                <span className={`bcb-pure${hasPure ? ' ok' : ''}`}>
-                  {hasPure
-                    ? (isRummy21 ? '3 Pure seqs ready' : 'Pure seq ready')
-                    : (isRummy21 ? `${pureCount}/3 Pure seqs` : 'Need pure seq')}
-                </span>
-              </div>
+              ) : null
+            ) : (
+              <span className="bcb-wing-stat" title={displayName}>
+                <span className="bcb-wing-val bcb-wing-val--name">{displayName}</span>
+              </span>
             )}
           </div>
         </div>

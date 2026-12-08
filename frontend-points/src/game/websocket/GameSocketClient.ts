@@ -221,7 +221,9 @@ class GameSocketClient {
             prev.gameStatus === 'IN_PROGRESS' &&
             !prev.isMyTurn &&
             next.isMyTurn &&
-            next.gameStatus === 'IN_PROGRESS'
+            next.gameStatus === 'IN_PROGRESS' &&
+            !next.viewerDropped &&
+            !next.viewerIsEliminated
           ) {
             soundEngine.play('turn');
           } else if (

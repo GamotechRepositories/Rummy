@@ -1,7 +1,7 @@
 export const HAND_CARD_SHOW_RATIO = 0.5;
-export const HAND_CARD_MAX_WIDTH = 108;
-export const HAND_CARD_HEIGHT_RATIO = 0.172;
-export const HAND_CARD_ASPECT = 1.4;
+export const HAND_CARD_MAX_WIDTH = 122;
+export const HAND_CARD_HEIGHT_RATIO = 0.184;
+export const HAND_CARD_ASPECT = 1.48;
 
 export interface HandCardMetrics {
   cardW: number;

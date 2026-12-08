@@ -838,22 +838,11 @@ h1, h2, h3, h4, .font-display {
 }
 
 .deck-joker .card-wild-badge {
-  display: none;
-}
-
-.deck-joker-badge {
-  position: absolute;
-  top: calc(var(--card-w) * -0.1);
-  left: 50%;
-  transform: translateX(-50%);
-  background: #c9a227;
-  color: #111;
-  font-size: calc(var(--card-w) * 0.14);
-  font-weight: 800;
-  padding: 1px calc(var(--card-w) * 0.08);
-  border-radius: 3px;
-  letter-spacing: 0.04em;
-  z-index: 2;
+  display: inline-flex;
+  bottom: var(--card-pad);
+  left: var(--card-pad);
+  width: 1.4em;
+  height: 1.4em;
 }
 
 .board-error-toast {
@@ -1080,10 +1069,11 @@ h1, h2, h3, h4, .font-display {
 }
 
 .table-center-felt {
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  gap: clamp(16px, 3.2cqw, 42px);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(max(calc(var(--card-w) * 1.2), calc(var(--ui-font-sm, 10px) * 10.6)), 1fr));
+  align-items: end;
+  justify-items: center;
+  gap: clamp(8px, 1.4cqw, 24px);
   padding: clamp(4px, 0.8cqh, 8px) clamp(6px, 1cqw, 12px);
   position: relative;
   /* Flat on felt â€” no floating panel chrome */
@@ -1101,8 +1091,8 @@ h1, h2, h3, h4, .font-display {
   flex-direction: column;
   align-items: center;
   gap: clamp(4px, 0.9cqh, 7px);
-  flex-shrink: 0;
-  min-width: calc(var(--card-w) * 1.02);
+  width: 100%;
+  min-width: 0;
 }
 
 .deck-pod-stack {
@@ -2102,7 +2092,7 @@ h1, h2, h3, h4, .font-display {
 
 .opponent-seat-pod.pos-top-right {
   top: 12%;
-  left: 73%;
+  left: 67.5%;
   right: auto;
   transform: translate(-50%, 0);
 }
@@ -2114,8 +2104,8 @@ h1, h2, h3, h4, .font-display {
 }
 
 .opponent-seat-pod.pos-right {
-  top: 35%;
-  right: 3%;
+  top: 27%;
+  right: 7.5%;
   left: auto;
   transform: translateY(-50%);
 }
@@ -2127,8 +2117,8 @@ h1, h2, h3, h4, .font-display {
 }
 
 .opponent-seat-pod.pos-bottom-right {
-  top: 53%;
-  right: 3%;
+  top: 44%;
+  right: 2.5%;
   left: auto;
   transform: translateY(-50%);
 }
@@ -2175,7 +2165,7 @@ h1, h2, h3, h4, .font-display {
   gap: 0;
   min-height: 0;
   flex: none;
-  max-height: 50%;
+  max-height: 52%;
   padding: 0;
   background: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.55) 55%, #000 88%);
 }
@@ -2312,10 +2302,8 @@ h1, h2, h3, h4, .font-display {
   column-gap: clamp(6px, 1.4cqw, 20px);
   width: 100%;
   box-sizing: border-box;
-  padding: var(--bar-pad-y, 8px) var(--bar-pad-x, 12px) max(var(--bar-pad-y, 8px), env(safe-area-inset-bottom, 0px));
-  overflow-x: auto;
-  overflow-y: visible;
-  scrollbar-width: thin;
+  padding: max(6px, var(--bar-pad-y, 8px)) var(--bar-pad-x, 12px) max(8px, var(--bar-pad-y, 8px), env(safe-area-inset-bottom, 0px));
+  overflow: visible;
   background: #000;
   border-top: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 0;
@@ -2412,13 +2400,79 @@ h1, h2, h3, h4, .font-display {
 }
 
 .bcb-player {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(4px, 0.7cqw, 8px);
+  height: clamp(26px, min(4.2cqh, 5cqw), 34px);
+  padding: 0 clamp(8px, 1.3cqw, 16px);
+  border-radius: 7px;
+  background: linear-gradient(180deg, rgba(16, 46, 31, 0.92) 0%, rgba(10, 31, 20, 0.96) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 3px 10px rgba(0, 0, 0, 0.45);
+  overflow: visible;
+  flex-shrink: 0;
+}
+
+.bcb-player--danger {
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+.bcb-wing {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: clamp(6px, 1cqw, 12px);
+  min-width: clamp(54px, 7.8cqw, 84px);
+  white-space: nowrap;
   flex-shrink: 0;
-  padding: 0 clamp(4px, 0.8cqw, 10px);
-  border-left: none;
+}
+
+.bcb-wing-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: clamp(10px, min(1.2cqw, 2.2cqh), 13px);
+  line-height: 1.15;
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+
+.bcb-wing-label {
+  font-weight: 600;
+  color: rgba(226, 232, 240, 0.85);
+  letter-spacing: 0.01em;
+}
+
+.bcb-wing-val {
+  font-weight: 800;
+  color: #f8fafc;
+  font-variant-numeric: tabular-nums;
+}
+
+.bcb-wing-val--name {
+  max-width: clamp(64px, 11cqw, 110px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+}
+
+.bcb-wing-stat.ok .bcb-wing-val {
+  color: #6ee7b7;
+}
+
+.bcb-wing-stat--gold .bcb-wing-val {
+  color: #fbbf24;
+}
+
+.bcb-wing-stat--danger .bcb-wing-val {
+  color: #fca5a5;
+}
+
+.bcb-wing-stat--muted .bcb-wing-val {
+  color: #94a3b8;
+  font-weight: 600;
 }
 
 .bcb-avatar-wrap {
@@ -2429,12 +2483,13 @@ h1, h2, h3, h4, .font-display {
   display: flex;
   align-items: center;
   justify-content: center;
+  z-index: 2;
 }
 
 /* Timer ring perfectly centered on avatar */
 .bcb-timer {
   position: absolute;
-  inset: -4px;
+  inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2456,10 +2511,11 @@ h1, h2, h3, h4, .font-display {
 }
 
 .bcb-avatar {
-  width: 74%;
-  height: 74%;
+  width: 72%;
+  height: 72%;
   border-radius: 50%;
   overflow: hidden;
+  background: #0d1612;
   border: 1.5px solid rgba(255, 255, 255, 0.25);
   display: flex;
   align-items: center;
@@ -3322,7 +3378,7 @@ h1, h2, h3, h4, .font-display {
   overflow-y: hidden;
   gap: clamp(6px, 1.2cqw, 12px);
   /* Room above the fans proportional to card height so a picked card can rise cleanly */
-  padding: clamp(14px, calc(var(--hand-card-h, 72px) * 0.34), 52px) 6px 2px;
+  padding: clamp(14px, calc(var(--hand-card-h, 72px) * 0.28), 52px) 6px 2px;
   flex: 1;
   min-height: 0;
   width: 100%;
@@ -3578,7 +3634,7 @@ h1, h2, h3, h4, .font-display {
 .player-hand-tray .rummy-card.selected,
 .player-hand-tray .rummy-card.selected:hover {
   animation: none;
-  transform: translateY(calc(var(--hand-card-h, 72px) * -0.3));
+  transform: translateY(calc(var(--hand-card-h, 72px) * -0.25));
   box-shadow: 0 14px 22px rgba(0, 0, 0, 0.55), 0 0 0 2px #f5d76e;
   z-index: 30;
 }
@@ -9346,7 +9402,7 @@ body.mobile-landscape-play .stake-nav--mobile {
 
   .opponent-seat-pod.pos-top-right {
     top: 10%;
-    left: 74%;
+    left: 68%;
     transform: translate(-50%, 0);
   }
 
@@ -9355,8 +9411,8 @@ body.mobile-landscape-play .stake-nav--mobile {
   }
 
   .opponent-seat-pod.pos-right {
-    top: 35%;
-    right: 3%;
+    top: 27%;
+    right: 7.5%;
     left: auto;
   }
 
@@ -9365,8 +9421,8 @@ body.mobile-landscape-play .stake-nav--mobile {
   }
 
   .opponent-seat-pod.pos-bottom-right {
-    top: 53%;
-    right: 3%;
+    top: 44%;
+    right: 2.5%;
     left: auto;
     transform: translateY(-50%);
   }
@@ -9376,7 +9432,7 @@ body.mobile-landscape-play .stake-nav--mobile {
   }
 
   .table-center-wrap {
-    top: 46%;
+    top: 45%;
     margin: 0;
     padding: 0;
   }
@@ -9395,7 +9451,7 @@ body.simulated-landscape .opponent-seat-pod.pos-top-left {
 
 body.simulated-landscape .opponent-seat-pod.pos-top-right {
   top: 10%;
-  left: 74%;
+  left: 68%;
   transform: translate(-50%, 0);
 }
 
@@ -9404,8 +9460,8 @@ body.simulated-landscape .opponent-seat-pod.pos-left {
 }
 
 body.simulated-landscape .opponent-seat-pod.pos-right {
-  top: 35%;
-  right: 3%;
+  top: 27%;
+  right: 7.5%;
   left: auto;
 }
 
@@ -9414,8 +9470,8 @@ body.simulated-landscape .opponent-seat-pod.pos-bottom-left {
 }
 
 body.simulated-landscape .opponent-seat-pod.pos-bottom-right {
-  top: 53%;
-  right: 3%;
+  top: 44%;
+  right: 2.5%;
   left: auto;
   transform: translateY(-50%);
 }
@@ -9425,7 +9481,7 @@ body.simulated-landscape .opponent-waiting-pod {
 }
 
 body.simulated-landscape .table-center-wrap {
-  top: 46%;
+  top: 45%;
   margin: 0;
   padding: 0;
 }
@@ -9564,13 +9620,13 @@ body.simulated-landscape {
   }
 
   .table-center-wrap {
-    top: 46%;
+    top: 45%;
     margin: 0;
     max-height: none;
   }
 
   .table-player-station {
-    max-height: 50%;
+    max-height: 52%;
   }
 
   .player-hand {
@@ -9586,7 +9642,7 @@ body.simulated-landscape {
 
   .player-hand-tray .rummy-card.selected,
   .player-hand-tray .rummy-card.selected:hover {
-    transform: translateY(calc(var(--hand-card-h, 72px) * -0.3));
+    transform: translateY(calc(var(--hand-card-h, 72px) * -0.25));
   }
 
   .bottom-control-bar {

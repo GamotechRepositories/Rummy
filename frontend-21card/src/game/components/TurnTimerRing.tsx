@@ -247,18 +247,22 @@ export const TurnTimerRing: React.FC<TurnTimerRingProps> = ({
         <span
           style={{
             position: 'absolute',
-            bottom: '-6px',
+            bottom: '1px',
             left: '50%',
             transform: 'translateX(-50%)',
-            padding: '1px 6px',
-            borderRadius: '6px',
-            background: 'rgba(245, 158, 11, 0.9)',
+            padding: '1px 5px',
+            borderRadius: '5px',
+            background: 'rgba(245, 158, 11, 0.96)',
+            border: '1px solid rgba(254, 240, 138, 0.55)',
+            boxShadow: '0 1px 4px rgba(0, 0, 0, 0.75)',
             color: '#1f1300',
-            fontSize: '9px',
+            fontSize: '8.5px',
+            lineHeight: 1.15,
             fontWeight: 900,
-            letterSpacing: '0.4px',
+            letterSpacing: '0.35px',
             whiteSpace: 'nowrap',
             pointerEvents: 'none',
+            zIndex: 20,
           }}
         >
           EXTRA TIME
