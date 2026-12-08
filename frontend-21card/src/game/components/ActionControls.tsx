@@ -489,6 +489,7 @@ export const ActionControls: React.FC = () => {
                 <TurnTimerRing
                   turnDeadline={gameStatus === 'SHOWDOWN' ? (gameState.showdownDeadline ?? null) : (gameState.turnDeadline ?? null)}
                   strokeWidth={4.5}
+                  totalDurationSeconds={gameStatus === 'SHOWDOWN' ? 30 : 45}
                   showBadge={false}
                   enableTickSound={true}
                   extraTime={!!gameState.inExtraTime && gameStatus !== 'SHOWDOWN'}

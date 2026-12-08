@@ -807,12 +807,12 @@ h1, h2, h3, h4, .font-display {
   }
 }
 
-/* Joker sits with closed deck */
+/* Joker sits horizontally under closed deck */
 .deck-joker {
   position: absolute;
-  left: calc(var(--card-w) * -0.78);
+  left: calc(var(--card-w) * -0.64);
   z-index: 1;
-  transform: rotate(-18deg);
+  transform: rotate(-90deg);
   filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.55));
   pointer-events: none;
 }
@@ -820,29 +820,42 @@ h1, h2, h3, h4, .font-display {
 .deck-joker .rummy-card {
   width: calc(var(--card-w) * 0.95) !important;
   height: calc(var(--card-h) * 0.95) !important;
-  font-size: calc(var(--card-w) * 0.2) !important;
+  font-size: calc(var(--card-w) * 0.22) !important;
   --card-pad: calc(var(--card-w) * 0.05);
 }
 
 .deck-joker .card-corner-rank {
-  font-size: calc(var(--card-w) * 0.24) !important;
+  font-size: calc(var(--card-w) * 0.36) !important;
   font-weight: 900 !important;
+  line-height: 0.9 !important;
 }
 
-.deck-joker .card-corner-suit {
+.deck-joker .card-corner-rank--wide {
+  font-size: calc(var(--card-w) * 0.28) !important;
+}
+
+.deck-joker .card-corner-rank.card-corner-rank--jkr {
   font-size: calc(var(--card-w) * 0.2) !important;
 }
 
+.deck-joker .card-corner-suit {
+  font-size: calc(var(--card-w) * 0.34) !important;
+  line-height: 0.9 !important;
+}
+
+.deck-joker .card-corner--br,
 .deck-joker .card-center-pip {
-  font-size: calc(var(--card-w) * 0.38) !important;
+  display: none !important;
 }
 
 .deck-joker .card-wild-badge {
   display: inline-flex;
-  bottom: var(--card-pad);
-  left: var(--card-pad);
-  width: 1.4em;
-  height: 1.4em;
+  top: var(--card-pad);
+  right: var(--card-pad);
+  bottom: auto;
+  left: auto;
+  width: calc(var(--card-w) * 0.38);
+  height: calc(var(--card-w) * 0.38);
 }
 
 .board-error-toast {
@@ -3256,7 +3269,68 @@ h1, h2, h3, h4, .font-display {
   opacity: 0.88;
   line-height: 1;
   pointer-events: none;
+  z-index: 2;
+}
+
+.rummy-card--printed-joker,
+.rummy-card--wild-joker {
+  background: linear-gradient(155deg, #fffef7 0%, #fef3c7 62%, #fde68a 100%) !important;
+  border: 1.5px solid #d97706 !important;
+  box-shadow:
+    inset 0 0 0 1.5px rgba(217, 119, 6, 0.28),
+    0 4px 10px rgba(0, 0, 0, 0.35),
+    0 1px 2px rgba(0, 0, 0, 0.15);
+}
+
+.rummy-card--printed-joker {
+  color: #b91c1c !important;
+}
+
+.rummy-card--printed-joker .card-corner-rank--jkr,
+.player-hand-tray .card-corner-rank--jkr,
+.deck-open .card-corner-rank--jkr,
+.result-row-cards-tray .card-corner-rank--jkr {
+  font-size: 0.72em !important;
+  line-height: 1 !important;
+  letter-spacing: -0.04em;
+  color: #b91c1c;
+  text-shadow: 0 0.5px 0 rgba(254, 240, 138, 0.85);
+}
+
+.rummy-card--printed-joker .card-wild-badge {
+  width: 1.44em;
+  height: 1.44em;
+}
+
+.card-printed-joker-art {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 64%;
+  height: 64%;
+  object-fit: contain;
+  pointer-events: none;
   z-index: 1;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.18));
+}
+
+.card-wild-watermark {
+  position: absolute;
+  top: 52%;
+  left: 52%;
+  transform: translate(-50%, -50%);
+  width: 72%;
+  height: 74%;
+  object-fit: contain;
+  opacity: 0.42;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.rummy-card--wild-joker .card-center-pip {
+  opacity: 0.96;
+  text-shadow: 0 1px 2px rgba(255, 251, 235, 0.9);
 }
 
 .card-wild-badge {
@@ -3266,29 +3340,34 @@ h1, h2, h3, h4, .font-display {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.38em;
-  height: 1.38em;
-  padding: 0.16em;
-  background: #d97706;
-  border: 1px solid #fbbf24;
-  color: #fffbeb;
-  border-radius: 4px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  width: 1.72em;
+  height: 1.72em;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.25));
   z-index: 4;
   pointer-events: none;
+}
+
+.card-wild-badge--printed {
+  background: transparent;
 }
 
 .card-wild-badge-icon {
   width: 100%;
   height: 100%;
   display: block;
+  object-fit: contain;
 }
 
 .rummy-card--small .card-wild-badge {
-  width: 1.28em;
-  height: 1.28em;
-  padding: 0.14em;
-  border-radius: 3px;
+  width: 1.56em;
+  height: 1.56em;
+  padding: 0;
+  border-radius: 0;
 }
 
 .rummy-card-back {
@@ -7657,6 +7736,18 @@ h1, h2, h3, h4, .font-display {
   background: rgba(58, 16, 18, 0.92);
   border-color: rgba(246, 220, 138, 0.84);
   color: #fff8ea;
+}
+
+.jw-btn--leave {
+  background: rgba(127, 29, 29, 0.48);
+  border: 1px solid rgba(248, 113, 113, 0.56);
+  color: #fee2e2;
+}
+
+.jw-btn--leave:hover:not(:disabled) {
+  background: rgba(153, 27, 27, 0.78);
+  border-color: rgba(252, 165, 165, 0.85);
+  color: #ffffff;
 }
 
 /* Responsive Portrait Phone Adjustments */

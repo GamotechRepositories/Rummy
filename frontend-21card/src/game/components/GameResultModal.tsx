@@ -929,16 +929,7 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
         <div className="jw-window">
           {/* Header Bar — Clean Crimson & Gold Royal Header matching Junglee Score Window layout */}
           <header className="jw-header">
-            <button
-              type="button"
-              className="jw-header-leave"
-              disabled={returningToRoom}
-              onClick={isPrivateRoom && !isIntermediateDeal ? handleLeavePrivateRoom : handleLeave}
-              title={isPrivateRoom && !isIntermediateDeal ? 'Leave Room' : 'Leave Table'}
-            >
-              <LogOut size={16} strokeWidth={2.4} />
-              <span className="jw-leave-text">{isPrivateRoom && !isIntermediateDeal ? 'Leave Room' : 'Leave'}</span>
-            </button>
+            <div className="jw-header-spacer" aria-hidden="true" />
 
             <div className="jw-header-center">
               <h2 className="jw-title">{windowTitle}</h2>
@@ -1638,6 +1629,20 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
                   Leave Table
                 </button>
               ) : null}
+
+              {!isScheduledTournament && (
+                <button
+                  type="button"
+                  id="btn-score-leave"
+                  className="jw-btn jw-btn--leave"
+                  disabled={returningToRoom}
+                  onClick={isPrivateRoom && !isIntermediateDeal ? handleLeavePrivateRoom : handleLeave}
+                  title={isPrivateRoom && !isIntermediateDeal ? 'Leave Room' : 'Leave Table'}
+                >
+                  <LogOut size={14} strokeWidth={2.4} />
+                  <span>{isPrivateRoom && !isIntermediateDeal ? 'Leave Room' : 'Leave'}</span>
+                </button>
+              )}
             </div>
           </footer>
         </div>

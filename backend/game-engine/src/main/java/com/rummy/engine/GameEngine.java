@@ -20,9 +20,9 @@ import java.util.random.RandomGenerator;
  */
 public final class GameEngine {
 
-    public static final long DEFAULT_TURN_TIMEOUT_SECONDS = 30L;
-    /** Extra-time bank each player gets per deal, spent in one go when a turn's normal time runs out. */
-    public static final int DEFAULT_EXTRA_TIME_SECONDS = 30;
+    public static final long DEFAULT_TURN_TIMEOUT_SECONDS = 45L;
+    /** Extra-time bank each player gets per deal (0 = disabled). */
+    public static final int DEFAULT_EXTRA_TIME_SECONDS = 0;
 
     /** Picks who plays first on a table's first deal (the toss). */
     private final RandomGenerator tossRandom;

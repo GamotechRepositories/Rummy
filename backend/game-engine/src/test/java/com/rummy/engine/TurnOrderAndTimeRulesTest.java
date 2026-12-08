@@ -115,4 +115,27 @@ class TurnOrderAndTimeRulesTest {
         assertThat(state.requirePlayer("P1").getConsecutiveMissedTurns()).isEqualTo(1);
         assertThat(state.requirePlayer("P1").getExtraTimeSeconds()).isZero();
     }
+
+    @Test
+    @DisplayName("Default engine uses 45s turns with no extra-time bank")
+    void defaultTurnIs45SecondsWithNoExtraTime() {
+        GameEngine defaultEngine = new GameEngine();
+        GameState state = start(defaultEngine, 2);
+        String firstPlayerId = state.getTurnState().getCurrentPlayerId();
+
+        assertThat(state.requirePlayer(firstPlayerId).getExtraTimeSeconds()).isZero();
+
+        Instant drawnAt = now.plusSeconds(10);
+        defaultEngine.process(state, new DrawCommand("d1", "G1", firstPlayerId, DrawSource.CLOSED_DECK, drawnAt), rules);
+        assertThat(state.getTurnState().getTurnDeadline())
+                .isAfterOrEqualTo(now.plusSeconds(GameEngine.DEFAULT_TURN_TIMEOUT_SECONDS));
+
+        Instant firstTimeoutAt = now.plusSeconds(55);
+        defaultEngine.process(state, new TimeoutCommand("t1", "G1", firstPlayerId, firstTimeoutAt), rules);
+        String secondPlayerId = state.getTurnState().getCurrentPlayerId();
+        assertThat(secondPlayerId).isNotEqualTo(firstPlayerId);
+        assertThat(state.requirePlayer(firstPlayerId).getConsecutiveMissedTurns()).isEqualTo(1);
+        assertThat(state.getTurnState().getTurnDeadline())
+                .isEqualTo(firstTimeoutAt.plusSeconds(GameEngine.DEFAULT_TURN_TIMEOUT_SECONDS));
+    }
 }

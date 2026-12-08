@@ -41,26 +41,6 @@ const RANK_SHORT: Record<Rank, string> = {
   JOKER: 'JKR',
 };
 
-function JokerHatIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      aria-hidden="true"
-      className="card-wild-badge-icon"
-    >
-      <path
-        d="M4 17.5C4.5 11.5 7.2 8.2 9.5 11.2L12 5.5L14.5 11.2C16.8 8.2 19.5 11.5 20 17.5H4Z"
-        fill="currentColor"
-      />
-      <rect x="4" y="18.2" width="16" height="2.4" rx="1.2" fill="currentColor" />
-      <circle cx="4" cy="10" r="1.6" fill="currentColor" />
-      <circle cx="12" cy="4" r="1.7" fill="currentColor" />
-      <circle cx="20" cy="10" r="1.6" fill="currentColor" />
-    </svg>
-  );
-}
-
 export const CardView: React.FC<CardViewProps> = React.memo(({
   card,
   wildJoker,
@@ -79,10 +59,13 @@ export const CardView: React.FC<CardViewProps> = React.memo(({
   const rankStr = RANK_SHORT[card.rank] || '';
   const joker = isJoker(card, wildJoker);
   const isPrinted = card.printedJoker;
+  const isWildNonPrinted = joker && !isPrinted;
   // PlayerHand moves cards with pointer events on mouse and touch.
   const useNativeDrag = false;
 
-  const cornerMarks = (
+  const cornerMarks = isPrinted ? (
+    <span className="card-corner-rank card-corner-rank--jkr">JKR</span>
+  ) : (
     <>
       <span
         className={`card-corner-rank${rankStr.length > 1 ? ' card-corner-rank--wide' : ''}`}
@@ -101,6 +84,7 @@ export const CardView: React.FC<CardViewProps> = React.memo(({
         size !== 'normal' ? `rummy-card--${size}` : '',
         isSelected ? 'selected' : '',
         isDraggable ? 'is-draggable' : '',
+        isPrinted ? 'rummy-card--printed-joker' : isWildNonPrinted ? 'rummy-card--wild-joker' : '',
         isRed ? 'is-red' : 'is-black',
         className,
       ]
@@ -116,22 +100,49 @@ export const CardView: React.FC<CardViewProps> = React.memo(({
       onDoubleClick={onDoubleClick}
       role="button"
       tabIndex={0}
-      aria-label={`${card.rank} of ${card.suit}`}
+      aria-label={isPrinted ? 'Printed Joker' : `${card.rank} of ${card.suit}${isWildNonPrinted ? ' (Wild Joker)' : ''}`}
     >
       {joker && (
         <div
-          className="card-wild-badge"
+          className={`card-wild-badge${isPrinted ? ' card-wild-badge--printed' : ''}`}
           title={isPrinted ? 'Printed Joker' : 'Wild Joker'}
           aria-label={isPrinted ? 'Printed Joker' : 'Wild Joker'}
         >
-          <JokerHatIcon />
+          <img
+            src="/joker-icon.webp"
+            alt=""
+            aria-hidden="true"
+            className="card-wild-badge-icon"
+            draggable={false}
+          />
         </div>
       )}
 
       <div className="card-corner card-corner--tl">{cornerMarks}</div>
-      <div className="card-center-pip" aria-hidden>
-        {isPrinted ? '🃏' : suitChar}
-      </div>
+      {isPrinted ? (
+        <img
+          src="/printed-joker.webp"
+          alt=""
+          aria-hidden="true"
+          className="card-printed-joker-art"
+          draggable={false}
+        />
+      ) : (
+        <>
+          {isWildNonPrinted && (
+            <img
+              src="/printed-joker.webp"
+              alt=""
+              aria-hidden="true"
+              className="card-wild-watermark"
+              draggable={false}
+            />
+          )}
+          <div className="card-center-pip" aria-hidden>
+            {suitChar}
+          </div>
+        </>
+      )}
       <div className="card-corner card-corner--br">{cornerMarks}</div>
     </div>
   );

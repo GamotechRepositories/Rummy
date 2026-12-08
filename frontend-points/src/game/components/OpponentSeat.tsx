@@ -185,6 +185,7 @@ export const OpponentSeat: React.FC<OpponentSeatProps> = ({
           <TurnTimerRing
             turnDeadline={gameStatus === 'SHOWDOWN' ? (gameState?.showdownDeadline ?? null) : (turnDeadline ?? null)}
             strokeWidth={4.5}
+            totalDurationSeconds={gameStatus === 'SHOWDOWN' ? 30 : 45}
             showBadge={false}
             extraTime={!!gameState?.inExtraTime && gameStatus !== 'SHOWDOWN'}
           />
