@@ -97,6 +97,7 @@ export interface OpponentView {
   hand?: CardInstance[];
   chipBalance?: number;
   avatarId?: string;
+  wrongShow?: boolean;
 }
 
 export interface PlayerGameView {
@@ -144,6 +145,8 @@ export interface PlayerGameView {
   manualDropAllowed?: boolean;
   /** True when the latest discard happened automatically on turn timeout. */
   lastDiscardAuto?: boolean;
+  /** True when the viewer was penalized for a wrong declaration in this deal. */
+  viewerWrongShow?: boolean;
   drawnCardInstanceId?: string | null;
   isDrawnFromDiscard?: boolean;
   /** Entry stake in rupees; on points tables the most a player can lose (point value = stake / max penalty). */

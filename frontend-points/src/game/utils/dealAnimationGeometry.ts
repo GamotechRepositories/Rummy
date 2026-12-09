@@ -159,7 +159,7 @@ export function hasNewlyDroppedOpponent(
   if (prev.tableId !== next.tableId || prev.gameId !== next.gameId) return false;
   if ((prev.dealNumber ?? 1) !== (next.dealNumber ?? 1)) return false;
   return next.opponents.some((opp) => {
-    if (opp.status !== 'DROPPED') return false;
+    if (opp.status !== 'DROPPED' || opp.wrongShow) return false;
     const prevOpp = prev.opponents.find((p) => p.playerId === opp.playerId);
     return Boolean(prevOpp && prevOpp.status !== 'DROPPED');
   });

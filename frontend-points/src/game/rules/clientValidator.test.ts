@@ -123,6 +123,19 @@ describe('clientValidator Unit Tests', () => {
 
     const liveGameResult = checkOverallDeclaration([g1, g2, g3, g4], printedCutJoker);
     expect(liveGameResult.isValid).toBe(true);
+
+    // 4+4+4 + 1 standalone joker is valid without moving the joker visually
+    const pure4 = { cards: [makeCard('DIAMONDS', 'JACK'), makeCard('DIAMONDS', 'QUEEN'), makeCard('DIAMONDS', 'KING'), makeCard('DIAMONDS', 'ACE')] };
+    const impure4 = { cards: [makeCard('CLUBS', 'EIGHT'), makeCard('CLUBS', 'NINE'), makeCard('NONE', 'JOKER', true), makeCard('CLUBS', 'JACK')] };
+    const set4 = { cards: [makeCard('SPADES', 'NINE'), makeCard('HEARTS', 'NINE'), makeCard('DIAMONDS', 'NINE'), makeCard('CLUBS', 'NINE')] };
+    const singleWild = { cards: [makeCard('HEARTS', 'SEVEN')] }; // wildJoker is 7S
+    expect(checkOverallDeclaration([pure4, impure4, set4, singleWild], wildJoker).isValid).toBe(true);
+
+    // 1 sequence + 2 sets + 1 standalone joker stays invalid (needs at least 2 sequences)
+    expect(checkOverallDeclaration([pure4, set4, set4, singleWild], wildJoker).isValid).toBe(false);
+
+    // Loose non-joker card + joker stays invalid
+    expect(checkOverallDeclaration([pure4, impure4, set1, { cards: [makeCard('SPADES', 'TWO'), makeCard('NONE', 'JOKER', true)] }], wildJoker).isValid).toBe(false);
   });
 
   it('validates Tunnela as Pure Sequence and enforces 3 pure sequences for 21-Card Rummy', () => {

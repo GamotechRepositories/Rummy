@@ -568,7 +568,9 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
       <div className="player-hand player-hand--dropped">
         <div className="player-hand-tray" id="seat-self">
           <div className="dropped-hand">
-            <div className="dropped-hand-label">Cards laid down</div>
+            <div className="dropped-hand-label">
+              {gameState?.viewerWrongShow ? 'Wrong show — waiting for hand to finish' : 'Cards laid down'}
+            </div>
             <div className="dropped-hand-row" aria-label={`${faceDownCount} cards laid face down`}>
               {Array.from({ length: faceDownCount }, (_, i) => (
                 <div key={i} className="rummy-card-back dropped-hand-card" />

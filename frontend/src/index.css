@@ -1987,6 +1987,15 @@ h4,
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
 }
 
+.avatar-status-badge--wrong-show {
+  background: linear-gradient(135deg, #ef4444 0%, #dc2626 55%, #991b1b 100%);
+  color: #ffffff;
+  border: 1.5px solid #fecaca;
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.75), 0 2px 5px rgba(0, 0, 0, 0.75);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  letter-spacing: 0.02em;
+}
+
 .avatar-status-badge--out {
   background: linear-gradient(135deg, #7f1d1d 0%, #450a0a 100%);
   color: #fca5a5;
@@ -7697,6 +7706,10 @@ h4,
 
 .jw-status--dropped {
   color: #fbbf24;
+}
+
+.jw-status--wrong-show {
+  color: #fb7185;
 }
 
 .jw-status--danger {

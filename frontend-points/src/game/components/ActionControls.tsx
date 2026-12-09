@@ -258,7 +258,9 @@ export const ActionControls: React.FC = () => {
 
           {!viewerIsEliminated && droppedOut && (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap' }}>
-              <div className="bcb-dropped">Dropped · {gameState?.viewerScore ?? 0} pts · sitting out</div>
+              <div className="bcb-dropped">
+                {gameState?.viewerWrongShow ? 'Wrong show' : 'Dropped'} · {gameState?.viewerScore ?? 0} pts · sitting out
+              </div>
               {viewerIsDropped && gameStatus === 'IN_PROGRESS' && (
                 <>
                   {!isPrivateRoom && !isScheduledTournament && (
@@ -515,7 +517,9 @@ export const ActionControls: React.FC = () => {
             {viewerIsEliminated ? (
               <span className="avatar-status-badge avatar-status-badge--out">OUT</span>
             ) : viewerIsDropped ? (
-              <span className="avatar-status-badge avatar-status-badge--dropped">DROPPED</span>
+              <span className={`avatar-status-badge ${gameState?.viewerWrongShow ? 'avatar-status-badge--wrong-show' : 'avatar-status-badge--dropped'}`}>
+                {gameState?.viewerWrongShow ? 'WRONG SHOW' : 'DROPPED'}
+              </span>
             ) : viewerIsWinner ? (
               <span className="avatar-status-badge avatar-status-badge--won">WON</span>
             ) : viewerIsLost ? (

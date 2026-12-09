@@ -172,4 +172,84 @@ class DeclarationValidatorTest {
         assertThat(result.isValid()).isFalse();
         assertThat(result.errors()).anyMatch(err -> err.contains("must contain exactly 13 cards"));
     }
+
+    @Test
+    @DisplayName("Valid declaration when 4+4+4 valid melds plus 1 standalone wild/printed joker card (13 cards)")
+    void testStandaloneSingleJokerAllowedWhenOtherMeldsValid() {
+        Card cutSeven = Card.of(Suit.SPADES, Rank.SEVEN);
+        CardGroup pure4 = CardGroup.of(
+                card(Suit.HEARTS, Rank.FOUR, "1"),
+                card(Suit.HEARTS, Rank.FIVE, "2"),
+                card(Suit.HEARTS, Rank.SIX, "3"),
+                card(Suit.HEARTS, Rank.SEVEN, "4")
+        ); // natural 4-card pure sequence (wild-ranked 7H acts naturally)
+        // Use cutFive so 7H stays natural in pure4, and use 5C as wild joker
+        Card cutFive = Card.of(Suit.SPADES, Rank.FIVE);
+        CardGroup pureFour = CardGroup.of(
+                card(Suit.DIAMONDS, Rank.JACK, "p1"),
+                card(Suit.DIAMONDS, Rank.QUEEN, "p2"),
+                card(Suit.DIAMONDS, Rank.KING, "p3"),
+                card(Suit.DIAMONDS, Rank.ACE, "p4")
+        );
+        CardGroup impureFour = CardGroup.of(
+                card(Suit.CLUBS, Rank.EIGHT, "i1"),
+                card(Suit.CLUBS, Rank.NINE, "i2"),
+                joker("i3"),
+                card(Suit.CLUBS, Rank.JACK, "i4")
+        );
+        CardGroup setFour = CardGroup.of(
+                card(Suit.SPADES, Rank.NINE, "s1"),
+                card(Suit.HEARTS, Rank.NINE, "s2"),
+                card(Suit.DIAMONDS, Rank.NINE, "s3"),
+                card(Suit.CLUBS, Rank.NINE, "s4")
+        );
+        CardGroup singleWildJoker = CardGroup.of(card(Suit.HEARTS, Rank.FIVE, "j_single"));
+
+        DeclarationResult valid4441 = DeclarationValidator.validate(
+                List.of(pureFour, impureFour, setFour, singleWildJoker), cutFive);
+        assertThat(valid4441.isValid()).isTrue();
+        assertThat(valid4441.errors()).isEmpty();
+
+        // Also valid with 3+3+3+3 + 1 standalone Printed Joker
+        CardGroup g1 = CardGroup.of(
+                card(Suit.HEARTS, Rank.TWO, "a1"),
+                card(Suit.HEARTS, Rank.THREE, "a2"),
+                card(Suit.HEARTS, Rank.FOUR, "a3")
+        );
+        CardGroup g2 = CardGroup.of(
+                card(Suit.SPADES, Rank.EIGHT, "b1"),
+                card(Suit.SPADES, Rank.NINE, "b2"),
+                joker("b3")
+        );
+        CardGroup g3 = CardGroup.of(
+                card(Suit.SPADES, Rank.KING, "c1"),
+                card(Suit.HEARTS, Rank.KING, "c2"),
+                card(Suit.DIAMONDS, Rank.KING, "c3")
+        );
+        CardGroup g4 = CardGroup.of(
+                card(Suit.CLUBS, Rank.TEN, "d1"),
+                card(Suit.DIAMONDS, Rank.TEN, "d2"),
+                card(Suit.HEARTS, Rank.TEN, "d3")
+        );
+        DeclarationResult valid33331 = DeclarationValidator.validate(
+                List.of(g1, g2, g3, g4, CardGroup.of(joker("pj"))), cutSeven);
+        assertThat(valid33331.isValid()).isTrue();
+
+        // Invalid if only 1 sequence exists (Pure 4 + Set 4 + Set 4 + 1 Joker)
+        CardGroup setFourTens = CardGroup.of(
+                card(Suit.SPADES, Rank.TEN, "t1"),
+                card(Suit.HEARTS, Rank.TEN, "t2"),
+                card(Suit.DIAMONDS, Rank.TEN, "t3"),
+                card(Suit.CLUBS, Rank.TEN, "t4")
+        );
+        DeclarationResult onlyOneSeq = DeclarationValidator.validate(
+                List.of(pureFour, setFour, setFourTens, singleWildJoker), cutFive);
+        assertThat(onlyOneSeq.isValid()).isFalse();
+
+        // Invalid if standalone group contains a loose natural card + joker
+        CardGroup looseNaturalPlusJoker = CardGroup.of(card(Suit.SPADES, Rank.TWO, "nat"), joker("pj2"));
+        DeclarationResult invalidWithNatural = DeclarationValidator.validate(
+                List.of(pureFour, impureFour, g3, looseNaturalPlusJoker), cutFive);
+        assertThat(invalidWithNatural.isValid()).isFalse();
+    }
 }

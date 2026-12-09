@@ -616,6 +616,7 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
       cumulativeScore: viewerCum,
       chipBalance: viewerChips,
       isEliminated: viewerEliminated,
+      wrongShow: Boolean(gameState.viewerWrongShow),
       hand: isWinner && rawWinnerCards.length > 0 ? rawWinnerCards : myShowdownCards,
       isBot: false,
       avatarPhoto: photoForCharacter(avatarId),
@@ -645,6 +646,7 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
         cumulativeScore: oppCum,
         chipBalance: oppChips,
         isEliminated: oppElim,
+        wrongShow: Boolean(opp.wrongShow),
         hand: oppHand,
         isBot: opp.isBot,
         avatarPhoto: avPhoto,
@@ -805,7 +807,7 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
         const ptVal = stakeTier / maxPenaltyCap;
         const penalty = p.score > 0
           ? Math.min(maxPenaltyCap, p.score)
-          : (p.status === 'DROPPED' ? (isRummy21 ? 30 : 20) : maxPenaltyCap);
+          : (p.wrongShow ? maxPenaltyCap : p.status === 'DROPPED' ? (isRummy21 ? 30 : 20) : maxPenaltyCap);
         pLoss = Math.min(stakeTier, penalty * ptVal);
         pRefund = Math.max(0, stakeTier - pLoss);
       } else {
@@ -1445,6 +1447,8 @@ const GameResultView: React.FC<GameResultModalProps> = ({ isOpen, onOpenScoreboa
                             />
                           ) : p.isEliminated ? (
                             <span className="jw-status jw-status--danger">OUT</span>
+                          ) : p.wrongShow ? (
+                            <span className="jw-status jw-status--wrong-show">WRONG SHOW</span>
                           ) : p.status === 'DROPPED' ? (
                             <span className="jw-status jw-status--dropped">DROPPED</span>
                           ) : (

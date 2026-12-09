@@ -382,7 +382,7 @@ public final class GameEngine {
             return EngineResult.success(state, events);
         } else {
             // Invalid / Wrong Declaration
-            player.markDropped(rules.getWrongDeclarationPenalty());
+            player.markWrongDeclaration(rules.getWrongDeclarationPenalty());
             state.addToDiscardPile(finishCard);
             state.setFinishCard(null);
 

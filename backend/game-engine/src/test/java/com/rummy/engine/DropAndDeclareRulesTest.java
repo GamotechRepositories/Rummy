@@ -478,16 +478,25 @@ class DropAndDeclareRulesTest {
         assertThat(state.getStatus()).isEqualTo(GameStatus.IN_PROGRESS);
         assertThat(state.getFinishCard()).isNull();
         assertThat(state.requirePlayer(declarerId).getStatus()).isEqualTo(PlayerStatus.DROPPED);
+        assertThat(state.requirePlayer(declarerId).isWrongDeclaration()).isTrue();
         assertThat(state.requirePlayer(declarerId).getScore()).isEqualTo(80);
         assertThat(state.getTurnState().getCurrentPlayerId()).isNotEqualTo(declarerId);
         assertThat(state.getTurnState().getPhase()).isEqualTo(TurnPhase.AWAITING_DRAW);
 
-        // Second player drops -> third survivor wins; wrong declarer keeps 80 pts
+        // Second player drops -> third survivor wins; wrong declarer keeps WRONG SHOW flag while normal drop does not
         String secondId = state.getTurnState().getCurrentPlayerId();
         EngineResult drop2 = engine.process(state, new DropCommand("drp2", "G1", secondId, now), rules);
         assertThat(drop2.isSuccess()).isTrue();
         assertThat(state.getStatus()).isEqualTo(GameStatus.COMPLETED);
         assertThat(state.requirePlayer(state.getWinnerPlayerId()).getScore()).isEqualTo(0);
         assertThat(state.requirePlayer(declarerId).getScore()).isEqualTo(80);
+        assertThat(PlayerGameView.from(state, declarerId).viewerWrongShow()).isTrue();
+        assertThat(PlayerGameView.from(state, secondId).viewerWrongShow()).isFalse();
+        assertThat(PlayerGameView.from(state, secondId).opponents().stream()
+                .filter(o -> o.playerId().equals(declarerId))
+                .findFirst().orElseThrow().wrongShow()).isTrue();
+        assertThat(PlayerGameView.from(state, declarerId).opponents().stream()
+                .filter(o -> o.playerId().equals(secondId))
+                .findFirst().orElseThrow().wrongShow()).isFalse();
     }
 }

@@ -147,9 +147,11 @@ public final class TwentyOneCardRummyRules implements RummyRules {
         int pureCount = 0;
         int impureCount = 0;
         int setsCount = 0;
-        int invalidCount = 0;
+        int nonJokerInvalidCount = 0;
         int totalCards = 0;
         List<String> errors = new ArrayList<>();
+        List<CardInstance> danglingJokers = new ArrayList<>();
+        List<String> danglingJokerErrors = new ArrayList<>();
         List<DeclarationResult.GroupClassification> classifications = new ArrayList<>();
 
         for (int i = 0; i < groups.size(); i++) {
@@ -163,8 +165,13 @@ public final class TwentyOneCardRummyRules implements RummyRules {
                 case IMPURE_SEQUENCE -> impureCount++;
                 case SET -> setsCount++;
                 case INVALID -> {
-                    invalidCount++;
-                    errors.add("Group " + (i + 1) + " is invalid");
+                    if (DeclarationValidator.isAllJokerGroup(group, cutJoker)) {
+                        danglingJokers.addAll(group.getCards());
+                        danglingJokerErrors.add("Group " + (i + 1) + " is invalid");
+                    } else {
+                        nonJokerInvalidCount++;
+                        errors.add("Group " + (i + 1) + " is invalid");
+                    }
                 }
             }
         }
@@ -176,6 +183,14 @@ public final class TwentyOneCardRummyRules implements RummyRules {
         if (pureCount < 3) {
             errors.add("21-Card Rummy requires at least 3 pure sequences or tunnelas (found " + pureCount + ")");
         }
+
+        boolean danglingJokersValid = danglingJokers.isEmpty()
+                || (errors.isEmpty() && DeclarationValidator.canAbsorbDanglingJokers(classifications, danglingJokers, cutJoker, 3));
+        if (!danglingJokersValid) {
+            errors.addAll(danglingJokerErrors);
+        }
+
+        int invalidCount = nonJokerInvalidCount + (danglingJokersValid ? 0 : danglingJokerErrors.size());
 
         if (errors.isEmpty() && invalidCount == 0) {
             return DeclarationResult.valid(pureCount, impureCount, setsCount, classifications);

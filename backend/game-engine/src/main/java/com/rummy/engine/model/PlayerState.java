@@ -23,6 +23,7 @@ public final class PlayerState implements Serializable {
     private long chipBalance;
     private boolean hasDeclared;
     private boolean hasDropped;
+    private boolean wrongDeclaration;
     private int consecutiveMissedTurns;
     private int turnsCompleted;
     /** Extra-time bank left for this deal, used once the normal turn timer runs out. */
@@ -43,6 +44,7 @@ public final class PlayerState implements Serializable {
         this.chipBalance = 0;
         this.hasDeclared = false;
         this.hasDropped = false;
+        this.wrongDeclaration = false;
         this.consecutiveMissedTurns = 0;
         this.turnsCompleted = 0;
         this.lastActionAt = Instant.now();
@@ -125,11 +127,17 @@ public final class PlayerState implements Serializable {
     public void markDropped(int penaltyPoints) {
         this.status = PlayerStatus.DROPPED;
         this.hasDropped = true;
+        this.wrongDeclaration = false;
         this.score = penaltyPoints;
         this.cumulativeScore += penaltyPoints;
         this.lastHand = new ArrayList<>(this.hand);
         this.hand.clear();
         this.lastActionAt = Instant.now();
+    }
+
+    public void markWrongDeclaration(int penaltyPoints) {
+        markDropped(penaltyPoints);
+        this.wrongDeclaration = true;
     }
 
     public void markDeclared() {
@@ -149,6 +157,7 @@ public final class PlayerState implements Serializable {
         this.score = 0;
         this.hasDeclared = false;
         this.hasDropped = false;
+        this.wrongDeclaration = false;
         this.consecutiveMissedTurns = 0;
         this.turnsCompleted = 0;
         this.extraTimeSeconds = 0;
@@ -185,6 +194,7 @@ public final class PlayerState implements Serializable {
         this.chipBalance = chipBalance;
         this.hasDeclared = hasDeclared;
         this.hasDropped = hasDropped;
+        this.wrongDeclaration = false;
         this.consecutiveMissedTurns = consecutiveMissedTurns;
         this.turnsCompleted = turnsCompleted;
         this.lastActionAt = lastActionAt;
@@ -261,6 +271,10 @@ public final class PlayerState implements Serializable {
 
     public boolean isHasDropped() {
         return hasDropped;
+    }
+
+    public boolean isWrongDeclaration() {
+        return wrongDeclaration;
     }
 
     public int getConsecutiveMissedTurns() {

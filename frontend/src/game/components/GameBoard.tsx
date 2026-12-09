@@ -872,9 +872,13 @@ export const GameBoard: React.FC = () => {
                       ? `Leaving a live table forfeits your ${currencySym}${entryFee.toFixed(2)} entry fee to the prize pool (no partial refund).`
                       : 'Your hand is currently live. Leaving the table mid-game will forfeit the round.')
                   : gameState?.viewerDropped
-                    ? (isPointsTable && entryFee > 0
-                      ? 'You have dropped this hand. You can leave now — any unlost stake is refunded once the hand ends.'
-                      : 'You have dropped this hand. You can safely leave the table now.')
+                    ? gameState?.viewerWrongShow
+                      ? (isPointsTable && entryFee > 0
+                        ? 'Your declaration was invalid (wrong show). You can leave now — any remaining stake settles once the hand ends.'
+                        : 'Your declaration was invalid (wrong show). You can safely leave the table now.')
+                      : (isPointsTable && entryFee > 0
+                        ? 'You have dropped this hand. You can leave now — any unlost stake is refunded once the hand ends.'
+                        : 'You have dropped this hand. You can safely leave the table now.')
                     : 'Game has not started yet. You can leave now without any penalty.'}
               </p>
             </div>

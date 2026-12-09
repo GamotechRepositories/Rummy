@@ -284,6 +284,12 @@ class SoundEngine {
     this.queueVoiceClip('please_discard', 0.84);
   }
 
+  /** Announce that the player showed an invalid / wrong declaration. */
+  playWrongShow(): void {
+    if (this.muted || !this.voiceEnabled || typeof window === 'undefined') return;
+    this.playVoiceClip('wrong_show', 0.88);
+  }
+
   /** Play a pre-recorded dealer voice clip cleanly (optionally clearing pending queued clips). */
   playVoiceClip(slug: string, volume = 0.74, clearQueue = true): void {
     if (this.muted || !this.voiceEnabled || typeof window === 'undefined') return;

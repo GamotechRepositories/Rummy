@@ -32,6 +32,7 @@ class GameSocketClient {
   private leaveInProgress = false;
   private lastSentJoinTableId: string | null = null;
   private lastSentJoinAt = 0;
+  private lastWrongShowVoiceKey: string | null = null;
 
   private url: string;
   /** Node that owns the current table, from a REDIRECT; cleared when the player leaves the table. */
@@ -249,6 +250,19 @@ class GameSocketClient {
           ) {
             const me = useGameStore.getState().playerId;
             soundEngine.play(next.winnerId === me ? 'win' : 'lose');
+            if (!prev?.viewerWrongShow && next.viewerWrongShow) {
+              const wrongKey = `${next.tableId}:${next.gameId}:${next.dealNumber ?? 1}`;
+              if (this.lastWrongShowVoiceKey !== wrongKey) {
+                this.lastWrongShowVoiceKey = wrongKey;
+                soundEngine.playWrongShow();
+              }
+            }
+          } else if (!prev?.viewerWrongShow && next.viewerWrongShow && prev?.gameId === next.gameId) {
+            const wrongKey = `${next.tableId}:${next.gameId}:${next.dealNumber ?? 1}`;
+            if (this.lastWrongShowVoiceKey !== wrongKey) {
+              this.lastWrongShowVoiceKey = wrongKey;
+              soundEngine.playWrongShow();
+            }
           }
         }
         break;
@@ -266,10 +280,16 @@ class GameSocketClient {
             const penalty = rejected.penaltyPoints ?? 80;
             const oppName = store.gameState?.opponents?.find((o) => o.playerId === rejected.playerId)?.displayName;
             const text = isMe
-              ? `Wrong declaration! You lost with ${penalty} pts penalty.`
-              : `${oppName || 'Opponent'} made a wrong declaration (+${penalty} pts).`;
+              ? `Wrong show! You lost with ${penalty} pts penalty.`
+              : `${oppName || 'Opponent'} made a wrong show (+${penalty} pts).`;
             if (isMe) {
               soundEngine.play('error');
+              const gs = store.gameState;
+              const wrongKey = gs ? `${gs.tableId}:${gs.gameId}:${gs.dealNumber ?? 1}` : rejected.playerId || 'wrong_show';
+              if (this.lastWrongShowVoiceKey !== wrongKey) {
+                this.lastWrongShowVoiceKey = wrongKey;
+                soundEngine.playWrongShow();
+              }
             }
             store.setErrorMessage(text);
             setTimeout(() => {

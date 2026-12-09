@@ -254,10 +254,13 @@ export function checkOverallDeclaration(
 
   let pureSeqCount = 0;
   let totalSeqCount = 0;
-  let allGroupsValid = true;
+  let nonJokerInvalid = false;
+  const classified: { cards: CardInstance[]; type: GroupValidationType }[] = [];
+  const danglingJokers: CardInstance[] = [];
 
   for (const g of groups) {
     const type = evaluateCardGroup(g.cards, wildJoker, rulesetId);
+    classified.push({ cards: g.cards, type });
     if (type === 'PURE_SEQUENCE') {
       pureSeqCount++;
       totalSeqCount++;
@@ -265,8 +268,10 @@ export function checkOverallDeclaration(
       totalSeqCount++;
     } else if (type === 'SET') {
       // Valid set
+    } else if (g.cards.length > 0 && g.cards.every((c) => isJoker(c, wildJoker))) {
+      danglingJokers.push(...g.cards);
     } else {
-      allGroupsValid = false;
+      nonJokerInvalid = true;
     }
   }
 
@@ -279,8 +284,65 @@ export function checkOverallDeclaration(
   if (totalSeqCount < minTotal) {
     return { isValid: false, reason: `Requires at least ${minTotal} Sequences (found ${totalSeqCount})` };
   }
-  if (!allGroupsValid) {
+  if (nonJokerInvalid) {
     return { isValid: false, reason: 'All cards must belong to a valid sequence, tunnela, or set' };
+  }
+
+  if (danglingJokers.length > 0) {
+    let remaining = danglingJokers.length;
+    let idx = 0;
+
+    for (const gc of classified) {
+      if (remaining <= 0) break;
+      if (gc.type === 'IMPURE_SEQUENCE') {
+        const candidate = [...gc.cards];
+        while (idx < danglingJokers.length) {
+          candidate.push(danglingJokers[idx]);
+          if (!validateImpureSequence(candidate, wildJoker)) {
+            candidate.pop();
+            break;
+          }
+          idx++;
+          remaining--;
+        }
+      }
+    }
+
+    for (const gc of classified) {
+      if (remaining <= 0) break;
+      if (gc.type === 'SET' && gc.cards.length < 4 && idx < danglingJokers.length) {
+        if (validateSet([...gc.cards, danglingJokers[idx]], wildJoker)) {
+          idx++;
+          remaining--;
+        }
+      }
+    }
+
+    let pureSpareBudget = pureSeqCount - minPure;
+    for (const gc of classified) {
+      if (remaining <= 0 || pureSpareBudget <= 0) break;
+      if (gc.type === 'PURE_SEQUENCE') {
+        const candidate = [...gc.cards];
+        let used = false;
+        while (idx < danglingJokers.length) {
+          candidate.push(danglingJokers[idx]);
+          if (!validateImpureSequence(candidate, wildJoker)) {
+            candidate.pop();
+            break;
+          }
+          used = true;
+          idx++;
+          remaining--;
+        }
+        if (used) {
+          pureSpareBudget--;
+        }
+      }
+    }
+
+    if (remaining > 0) {
+      return { isValid: false, reason: 'All cards must belong to a valid sequence, tunnela, or set' };
+    }
   }
 
   return { isValid: true };

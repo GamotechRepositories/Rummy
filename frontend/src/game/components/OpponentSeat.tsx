@@ -244,7 +244,9 @@ export const OpponentSeat: React.FC<OpponentSeatProps> = ({
       {isEliminated ? (
         <span className="avatar-status-badge avatar-status-badge--out">OUT</span>
       ) : isDropped ? (
-        <span className="avatar-status-badge avatar-status-badge--dropped">DROPPED</span>
+        <span className={`avatar-status-badge ${player.wrongShow ? 'avatar-status-badge--wrong-show' : 'avatar-status-badge--dropped'}`}>
+          {player.wrongShow ? 'WRONG SHOW' : 'DROPPED'}
+        </span>
       ) : isWinner ? (
         <span className="avatar-status-badge avatar-status-badge--won">WON</span>
       ) : isLost ? (

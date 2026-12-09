@@ -81,7 +81,9 @@ public record PlayerGameView(
         /** Server-computed: whether manual drop is allowed (false in 2-player Deals Rummy). */
         boolean manualDropAllowed,
         /** True when the most recent discard was triggered automatically on turn timeout. */
-        boolean lastDiscardAuto
+        boolean lastDiscardAuto,
+        /** True when the viewer was penalized for an invalid/wrong declaration in this deal. */
+        boolean viewerWrongShow
 ) implements Serializable {
 
     /** Table facts the engine state does not hold: the pool rejoin window, the prize and any split offer. */
@@ -121,6 +123,7 @@ public record PlayerGameView(
                 inferManualDropAllowed(rulesetId, totalDeals, opponents) && !hasTakenFirstTurn,
                 0, false, false, null, null, null, null, false, null, null, null,
                 inferManualDropAllowed(rulesetId, totalDeals, opponents),
+                false,
                 false);
     }
 
@@ -143,7 +146,7 @@ public record PlayerGameView(
                 standings, dealHistory, nextDealCountdown, tournamentWinnerId, dealerSeatIndex, canRejoin, rejoinScore, rejoinFee,
                 freshlyEliminatedNames, totalDeals, viewerChipBalance, hasTakenFirstTurn, drawnCardInstanceId, isDrawnFromDiscard,
                 firstDropAvailable, stakeTier, inExtraTime, topDiscardPickable, prizePool, split, showdownDeadline, closureReason,
-                hasSubmittedMeld, submittedMelds, null, null, inferManualDropAllowed(rulesetId, totalDeals, opponents), false);
+                hasSubmittedMeld, submittedMelds, null, null, inferManualDropAllowed(rulesetId, totalDeals, opponents), false, false);
     }
 
     private static boolean isRestrictedTwoPlayerDropRulesetId(String rulesetId, int totalDeals) {
@@ -172,8 +175,26 @@ public record PlayerGameView(
             boolean isBot,
             List<CardInstance> hand,
             long chipBalance,
-            String avatarId
+            String avatarId,
+            boolean wrongShow
     ) implements Serializable {
+        public OpponentView(
+                String playerId,
+                String displayName,
+                int seatIndex,
+                PlayerStatus status,
+                int cardCount,
+                int score,
+                int cumulativeScore,
+                boolean isEliminated,
+                boolean isBot,
+                List<CardInstance> hand,
+                long chipBalance,
+                String avatarId
+        ) {
+            this(playerId, displayName, seatIndex, status, cardCount, score, cumulativeScore, isEliminated, isBot, hand, chipBalance, avatarId, false);
+        }
+
         public OpponentView(
                 String playerId,
                 String displayName,
@@ -187,7 +208,7 @@ public record PlayerGameView(
                 List<CardInstance> hand,
                 long chipBalance
         ) {
-            this(playerId, displayName, seatIndex, status, cardCount, score, cumulativeScore, isEliminated, isBot, hand, chipBalance, null);
+            this(playerId, displayName, seatIndex, status, cardCount, score, cumulativeScore, isEliminated, isBot, hand, chipBalance, null, false);
         }
 
         public OpponentView(
@@ -202,7 +223,7 @@ public record PlayerGameView(
                 boolean isBot,
                 List<CardInstance> hand
         ) {
-            this(playerId, displayName, seatIndex, status, cardCount, score, cumulativeScore, isEliminated, isBot, hand, 0L, null);
+            this(playerId, displayName, seatIndex, status, cardCount, score, cumulativeScore, isEliminated, isBot, hand, 0L, null, false);
         }
 
         public OpponentView(
@@ -214,7 +235,7 @@ public record PlayerGameView(
                 int score,
                 boolean isBot
         ) {
-            this(playerId, displayName, seatIndex, status, cardCount, score, score, status == PlayerStatus.ELIMINATED, isBot, List.of(), 0L, null);
+            this(playerId, displayName, seatIndex, status, cardCount, score, score, status == PlayerStatus.ELIMINATED, isBot, List.of(), 0L, null, false);
         }
 
         public OpponentView(
@@ -227,7 +248,7 @@ public record PlayerGameView(
                 boolean isBot,
                 List<CardInstance> hand
         ) {
-            this(playerId, displayName, seatIndex, status, cardCount, score, score, status == PlayerStatus.ELIMINATED, isBot, hand, 0L, null);
+            this(playerId, displayName, seatIndex, status, cardCount, score, score, status == PlayerStatus.ELIMINATED, isBot, hand, 0L, null, false);
         }
     }
 
@@ -552,7 +573,8 @@ public record PlayerGameView(
                         player.isBot(),
                         opponentHand,
                         player.getChipBalance(),
-                        player.getAvatarId()
+                        player.getAvatarId(),
+                        player.isWrongDeclaration()
                 ));
             }
         }
@@ -669,7 +691,8 @@ public record PlayerGameView(
                 dealElapsedMs,
                 dealDurationMs,
                 manualDropAllowed,
-                state.isLastDiscardAuto()
+                state.isLastDiscardAuto(),
+                viewer.isWrongDeclaration()
         );
     }
 }
