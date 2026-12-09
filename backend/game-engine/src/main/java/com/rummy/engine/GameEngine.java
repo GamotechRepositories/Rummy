@@ -1,9 +1,13 @@
 package com.rummy.engine;
 
+import com.rummy.engine.bot.HandEvaluator;
 import com.rummy.engine.command.*;
 import com.rummy.engine.event.*;
 import com.rummy.engine.model.*;
+import com.rummy.engine.rules.CardGroup;
 import com.rummy.engine.rules.DeclarationResult;
+import com.rummy.engine.rules.DeclarationValidator;
+import com.rummy.engine.rules.GroupType;
 import com.rummy.engine.rules.RummyRules;
 
 import java.security.SecureRandom;
@@ -161,6 +165,7 @@ public final class GameEngine {
         // Initial face-up discard card
         CardInstance initialDiscard = deck.draw();
         state.addToDiscardPile(initialDiscard);
+        state.setLastDiscardAuto(false);
 
         List<PlayerState> activePlayers = state.getPlayers().stream()
                 .filter(p -> p.getStatus() == PlayerStatus.ACTIVE)
@@ -291,6 +296,7 @@ public final class GameEngine {
 
         CardInstance discarded = player.removeCard(cmd.cardInstanceId());
         state.addToDiscardPile(discarded);
+        state.setLastDiscardAuto(false);
         player.recordTurnCompleted();
 
         List<GameEvent> events = new ArrayList<>();
@@ -595,15 +601,23 @@ public final class GameEngine {
             // Auto-discard if player drew but timed out on discard
             int expectedHandBeforeDiscard = rules.getCardsPerPlayer() + 1;
             if (turn.getPhase() == TurnPhase.AWAITING_DISCARD && player.getHandSize() == expectedHandBeforeDiscard) {
-                // Discard the card that was drawn
                 String drawnId = turn.getDrawnCardInstanceId();
-                if (drawnId != null && player.hasCard(drawnId)) {
-                    CardInstance autoDiscarded = player.removeCard(drawnId);
+                Card cutCard = state.getCutJoker() != null ? state.getCutJoker().getCard() : null;
+                String targetDiscardId = turn.isDrawnFromDiscard()
+                        ? chooseTimeoutDiscardForOpenPickup(player, drawnId, cutCard, rules)
+                        : drawnId;
+                if (targetDiscardId != null && player.hasCard(targetDiscardId)) {
+                    CardInstance autoDiscarded = player.removeCard(targetDiscardId);
                     state.addToDiscardPile(autoDiscarded);
+                    state.setLastDiscardAuto(true);
                     long discardSeq = state.nextSequence();
                     events.add(new CardDiscardedEvent(UUID.randomUUID().toString(), state.getGameId(),
                             discardSeq, cmd.timestamp(), cmd.playerId(), autoDiscarded, player.getHandSize()));
+                } else {
+                    state.setLastDiscardAuto(false);
                 }
+            } else {
+                state.setLastDiscardAuto(false);
             }
         }
 
@@ -621,6 +635,42 @@ public final class GameEngine {
         }
 
         return EngineResult.success(state, events);
+    }
+
+    private static String chooseTimeoutDiscardForOpenPickup(
+            PlayerState player,
+            String drawnId,
+            Card cutJoker,
+            RummyRules rules) {
+        List<CardInstance> others = player.getHandSnapshot().stream()
+                .filter(c -> !c.getInstanceId().equals(drawnId))
+                .toList();
+        if (others.isEmpty()) {
+            return drawnId;
+        }
+
+        List<CardInstance> deadwoodNonJokers = new ArrayList<>();
+        List<CardGroup> groups = HandEvaluator.bestGroupingForHand(others, cutJoker, rules);
+        for (CardGroup group : groups) {
+            if (DeclarationValidator.classifyGroup(group, cutJoker) == GroupType.INVALID) {
+                for (CardInstance c : group.getCards()) {
+                    if (!c.getCard().isWildJoker(cutJoker)) {
+                        deadwoodNonJokers.add(c);
+                    }
+                }
+            }
+        }
+
+        List<CardInstance> pool = !deadwoodNonJokers.isEmpty()
+                ? deadwoodNonJokers
+                : others.stream().filter(c -> !c.getCard().isWildJoker(cutJoker)).toList();
+        if (pool.isEmpty()) {
+            pool = others;
+        }
+        return pool.stream()
+                .max(Comparator.comparingInt(c -> c.getCard().points(cutJoker)))
+                .map(CardInstance::getInstanceId)
+                .orElse(others.get(0).getInstanceId());
     }
 
     private static boolean groupsMatchHandWithoutFinish(DeclareCommand cmd, PlayerState player) {

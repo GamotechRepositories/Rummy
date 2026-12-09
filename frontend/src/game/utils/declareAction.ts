@@ -70,7 +70,7 @@ export function executeDirectDeclare({
     gameState.drawnCardInstanceId &&
     finishCardId === gameState.drawnCardInstanceId
   ) {
-    const msg = 'Cannot finish with the card you just picked from the open discard pile';
+    const msg = 'Cannot show with the card you just picked from the open discard pile — pick another card to finish';
     playSound('error');
     setErrorMessage(msg);
     scheduleErrorClear?.(msg, 4000);

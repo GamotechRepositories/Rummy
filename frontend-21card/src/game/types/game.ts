@@ -142,6 +142,8 @@ export interface PlayerGameView {
   firstDropAvailable?: boolean;
   /** Server-computed: whether manual drop is allowed (false in 2-player Deals Rummy). */
   manualDropAllowed?: boolean;
+  /** True when the latest discard happened automatically on turn timeout. */
+  lastDiscardAuto?: boolean;
   drawnCardInstanceId?: string | null;
   isDrawnFromDiscard?: boolean;
   /** Entry stake in rupees; on points tables the most a player can lose (point value = stake / max penalty). */

@@ -137,5 +137,34 @@ class TurnOrderAndTimeRulesTest {
         assertThat(state.requirePlayer(firstPlayerId).getConsecutiveMissedTurns()).isEqualTo(1);
         assertThat(state.getTurnState().getTurnDeadline())
                 .isEqualTo(firstTimeoutAt.plusSeconds(GameEngine.DEFAULT_TURN_TIMEOUT_SECONDS));
+        assertThat(PlayerGameView.from(state, secondPlayerId).lastDiscardAuto()).isTrue();
+    }
+
+    @Test
+    @DisplayName("Timeout after picking from open discard pile does not return that picked card")
+    void timeoutAfterOpenDiscardPickupDiscardsAnotherCard() {
+        GameEngine engine = new GameEngine(tossLandsOn(0), 0);
+        GameState state = start(engine, 2);
+        String firstPlayerId = state.getTurnState().getCurrentPlayerId();
+
+        engine.process(state, new DrawCommand("d1", "G1", firstPlayerId, DrawSource.DISCARD_PILE, now.plusSeconds(5)), rules);
+        String pickedOpenId = state.getTurnState().getDrawnCardInstanceId();
+        assertThat(state.getTurnState().isDrawnFromDiscard()).isTrue();
+
+        engine.process(state, new TimeoutCommand("t1", "G1", firstPlayerId, now.plusSeconds(50)), rules);
+
+        // Picked open card stays in player's hand; a different card is auto-discarded.
+        assertThat(state.requirePlayer(firstPlayerId).hasCard(pickedOpenId)).isTrue();
+        assertThat(state.topDiscard().getInstanceId()).isNotEqualTo(pickedOpenId);
+        assertThat(state.isLastDiscardAuto()).isTrue();
+        assertThat(PlayerGameView.from(state, firstPlayerId).lastDiscardAuto()).isTrue();
+
+        // Next manual discard clears lastDiscardAuto.
+        String p2Id = state.getTurnState().getCurrentPlayerId();
+        engine.process(state, new DrawCommand("d2", "G1", p2Id, DrawSource.CLOSED_DECK, now.plusSeconds(55)), rules);
+        String p2Drawn = state.getTurnState().getDrawnCardInstanceId();
+        engine.process(state, new DiscardCommand("dis2", "G1", p2Id, p2Drawn, now.plusSeconds(60)), rules);
+        assertThat(state.isLastDiscardAuto()).isFalse();
+        assertThat(PlayerGameView.from(state, p2Id).lastDiscardAuto()).isFalse();
     }
 }

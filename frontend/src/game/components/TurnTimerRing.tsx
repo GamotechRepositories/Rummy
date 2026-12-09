@@ -10,6 +10,8 @@ interface TurnTimerRingProps {
   showText?: boolean;
   showBadge?: boolean;
   enableTickSound?: boolean;
+  /** Play a discard voice reminder when <= 9 seconds remain. */
+  enableDiscardVoiceReminder?: boolean;
   /** The turn is running on the player's extra-time bank. */
   extraTime?: boolean;
 }
@@ -22,6 +24,7 @@ export const TurnTimerRing: React.FC<TurnTimerRingProps> = ({
   showText = false,
   showBadge = false,
   enableTickSound = false,
+  enableDiscardVoiceReminder = false,
   extraTime = false,
 }) => {
   const getTimerState = () => {
@@ -38,7 +41,13 @@ export const TurnTimerRing: React.FC<TurnTimerRingProps> = ({
   const [progress, setProgress] = useState<number>(initial.ratio);
   const [prevDeadline, setPrevDeadline] = useState<string | null>(turnDeadline);
   const lastTickRef = useRef<number>(-1);
+  const reminderDeadlineRef = useRef<string | null>(null);
+  const reminderEnabledRef = useRef<boolean>(enableDiscardVoiceReminder);
   const idPrefix = useId().replace(/:/g, '');
+
+  useEffect(() => {
+    reminderEnabledRef.current = enableDiscardVoiceReminder;
+  }, [enableDiscardVoiceReminder]);
 
   if (turnDeadline !== prevDeadline) {
     const newState = getTimerState();
@@ -69,6 +78,17 @@ export const TurnTimerRing: React.FC<TurnTimerRingProps> = ({
       if (enableTickSound && secs <= 5 && secs > 0 && lastTickRef.current !== secs) {
         lastTickRef.current = secs;
         soundEngine.play('tick');
+      }
+
+      // Spoken reminder once per turn when <= 9 seconds remain after drawing a card
+      if (
+        reminderEnabledRef.current &&
+        secs <= 9 &&
+        secs > 0 &&
+        reminderDeadlineRef.current !== turnDeadline
+      ) {
+        reminderDeadlineRef.current = turnDeadline;
+        soundEngine.playDiscardReminder();
       }
     };
 

@@ -277,6 +277,13 @@ class SoundEngine {
     });
   }
 
+  /** Play a gentle last-seconds voice reminder to discard a card before timeout. */
+  playDiscardReminder(): void {
+    if (this.muted || !this.voiceEnabled || typeof window === 'undefined') return;
+    this.voiceQueue = this.voiceQueue.filter((item) => item.slug !== 'please_discard');
+    this.queueVoiceClip('please_discard', 0.84);
+  }
+
   /** Play a pre-recorded dealer voice clip cleanly (optionally clearing pending queued clips). */
   playVoiceClip(slug: string, volume = 0.74, clearQueue = true): void {
     if (this.muted || !this.voiceEnabled || typeof window === 'undefined') return;

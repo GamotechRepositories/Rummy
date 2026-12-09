@@ -668,6 +668,12 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
                 {visibleCards.map((card, idx) => {
                   const isFlyingDrawn = drawStage?.phase === 'FLYING' && drawStage.cardId === card.instanceId;
                   const isJustLanded = drawStage?.phase === 'RIGHT_HOLD' && drawStage.cardId === card.instanceId;
+                  const isNewDrawn = Boolean(
+                    !isDealing &&
+                      gameState?.isMyTurn &&
+                      (gameState?.turnPhase === 'AWAITING_DISCARD' || gameState?.turnPhase === 'DISCARD') &&
+                      gameState?.drawnCardInstanceId === card.instanceId,
+                  );
                   const isDropBefore = dropBeforeCardId === card.instanceId;
                   const isDropAfter = dropAfterCardId === card.instanceId;
                   return (
@@ -690,6 +696,7 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({ arrivingCount }) => {
                       card={card}
                       wildJoker={wildJoker}
                       isSelected={selectedCardIds.includes(card.instanceId)}
+                      isNew={isNewDrawn}
                       isDraggable={!dealInProgress}
                       onDragStart={(e) => handleCardDragStart(e, card.instanceId)}
                       onDragEnd={handleCardDragEnd}

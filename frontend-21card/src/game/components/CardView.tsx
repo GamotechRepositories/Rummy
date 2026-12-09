@@ -6,6 +6,7 @@ interface CardViewProps {
   card: CardInstance;
   wildJoker: CardInstance | null;
   isSelected?: boolean;
+  isNew?: boolean;
   onClick?: () => void;
   onDoubleClick?: () => void;
   isDraggable?: boolean;
@@ -45,6 +46,7 @@ export const CardView: React.FC<CardViewProps> = React.memo(({
   card,
   wildJoker,
   isSelected = false,
+  isNew = false,
   onClick,
   onDoubleClick,
   isDraggable = false,
@@ -83,6 +85,7 @@ export const CardView: React.FC<CardViewProps> = React.memo(({
         'rummy-card',
         size !== 'normal' ? `rummy-card--${size}` : '',
         isSelected ? 'selected' : '',
+        isNew ? 'rummy-card--new' : '',
         isDraggable ? 'is-draggable' : '',
         isPrinted ? 'rummy-card--printed-joker' : isWildNonPrinted ? 'rummy-card--wild-joker' : '',
         isRed ? 'is-red' : 'is-black',
@@ -102,6 +105,12 @@ export const CardView: React.FC<CardViewProps> = React.memo(({
       tabIndex={0}
       aria-label={isPrinted ? 'Printed Joker' : `${card.rank} of ${card.suit}${isWildNonPrinted ? ' (Wild Joker)' : ''}`}
     >
+      {isNew && (
+        <span className="card-new-badge" aria-label="Newly drawn card">
+          NEW
+        </span>
+      )}
+
       {joker && (
         <div
           className={`card-wild-badge${isPrinted ? ' card-wild-badge--printed' : ''}`}

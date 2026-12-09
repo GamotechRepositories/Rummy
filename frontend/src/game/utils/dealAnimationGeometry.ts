@@ -27,11 +27,14 @@ export interface TurnCardMove {
   faceUpCard: CardInstance | null;
   /** Top discard card visible before this transition (keeps discard pile seamless mid-flight). */
   prevTopDiscard: CardInstance | null;
+  /** True when triggered automatically on turn timeout rather than manual discard. */
+  isAutoDiscard?: boolean;
 }
 
 export const DEAL_FLIGHT_MS = 460;
 export const DEAL_STAGGER_MS = 120;
 export const TURN_FLIGHT_MS = 340;
+export const AUTO_DISCARD_FLIGHT_MS = 850;
 
 /**
  * Center of the painted red card deck held between the dealer's hands
@@ -257,10 +260,11 @@ export function detectTurnCardTransition(
       kind: 'DISCARD',
       playerId: actorId,
       isSelf,
-      fromSelectors: seatSelectorsFor(actorId, isSelf),
+      fromSelectors: isSelf ? [`#card-${next.topDiscard.instanceId}`, '#seat-self'] : seatSelectorsFor(actorId, false),
       toSelectors: ['#pile-discard'],
       faceUpCard: next.topDiscard,
       prevTopDiscard: prev.topDiscard,
+      isAutoDiscard: Boolean(next.lastDiscardAuto),
     };
   }
 

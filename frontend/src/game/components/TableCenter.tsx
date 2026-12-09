@@ -59,8 +59,15 @@ export const TableCenter: React.FC = () => {
   const canDraw = !dealInProgress && isDrawPhase(isMyTurn, turnPhase);
   const canDiscardOrFinish = !dealInProgress && isDiscardPhase(isMyTurn, turnPhase);
   const canTakeOpen = canDraw && !!topDiscard && gameState.topDiscardPickable !== false;
-  const canDiscardHere = canDiscardOrFinish && selectedCardIds.length === 1;
-  const canDeclare = canDiscardOrFinish && selectedCardIds.length === 1;
+  const forbiddenDiscardId =
+    gameState.isDrawnFromDiscard && gameState.drawnCardInstanceId
+      ? gameState.drawnCardInstanceId
+      : null;
+  const isSelectedSameAsDrawnDiscard =
+    selectedCardIds.length === 1 && selectedCardIds[0] === forbiddenDiscardId;
+  const canDiscardHere = canDiscardOrFinish && selectedCardIds.length === 1 && !isSelectedSameAsDrawnDiscard;
+  const canDeclare = canDiscardOrFinish && selectedCardIds.length === 1 && !isSelectedSameAsDrawnDiscard;
+  const isDeclareBlocked = canDiscardOrFinish && isSelectedSameAsDrawnDiscard;
 
   const handleDrawClosed = () => {
     if (!canDraw) return;
@@ -174,13 +181,24 @@ export const TableCenter: React.FC = () => {
           <button
             type="button"
             id="slot-finish"
-            className={`deck-finish${canDeclare ? ' is-ready' : ''}`}
+            className={`deck-finish${canDeclare ? ' is-ready' : isDeclareBlocked ? ' is-blocked' : ''}`}
             onClick={handleFinishSlotClick}
+            title={
+              isDeclareBlocked
+                ? 'Cannot show with the card you just picked from the open discard pile'
+                : undefined
+            }
             aria-label="Finish slot"
           >
-            <DeckSlotText text={canDeclare ? 'Declare' : 'Finish'} />
+            <DeckSlotText text={canDeclare ? 'Declare' : isDeclareBlocked ? 'No Show' : 'Finish'} />
           </button>
-          <span className={`deck-pod-label${canDeclare ? ' on ok' : waiting ? ' on' : ''}`}>Finish slot</span>
+          <span
+            className={`deck-pod-label${
+              canDeclare ? ' on ok' : isDeclareBlocked ? ' on warn' : waiting ? ' on' : ''
+            }`}
+          >
+            {isDeclareBlocked ? 'Cannot show' : 'Finish slot'}
+          </span>
         </div>
       </div>
 

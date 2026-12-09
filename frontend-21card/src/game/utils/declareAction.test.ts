@@ -115,15 +115,15 @@ describe('executeDirectDeclare', () => {
     expect(result).toEqual({
       ok: false,
       reason: 'PICKED_OPEN_CARD',
-      errorMessage: 'Cannot finish with the card you just picked from the open discard pile',
+      errorMessage: 'Cannot show with the card you just picked from the open discard pile — pick another card to finish',
     });
     expect(declare).not.toHaveBeenCalled();
     expect(playSound).toHaveBeenCalledWith('error');
     expect(setErrorMessage).toHaveBeenCalledWith(
-      'Cannot finish with the card you just picked from the open discard pile'
+      'Cannot show with the card you just picked from the open discard pile — pick another card to finish'
     );
     expect(scheduleErrorClear).toHaveBeenCalledWith(
-      'Cannot finish with the card you just picked from the open discard pile',
+      'Cannot show with the card you just picked from the open discard pile — pick another card to finish',
       4000
     );
   });

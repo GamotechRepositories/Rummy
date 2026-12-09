@@ -235,4 +235,33 @@ describe('detectTurnCardTransition', () => {
       ),
     ).toBeNull();
   });
+
+  it('marks timeout auto-discards and originates self discard from the card element', () => {
+    const oldOpen = card('C_OPEN_1', 'ACE', 'SPADES');
+    const thrown = card('C_DRAWN', 'KING', 'SPADES');
+    const prev = makeView({
+      activePlayerId: 'P1',
+      isMyTurn: true,
+      turnPhase: 'AWAITING_DISCARD',
+      topDiscard: oldOpen,
+      discardHistory: [oldOpen],
+      drawnCardInstanceId: 'C_DRAWN',
+    });
+    const next = makeView({
+      sequence: 15,
+      activePlayerId: 'P2',
+      isMyTurn: false,
+      turnPhase: 'AWAITING_DRAW',
+      topDiscard: thrown,
+      discardHistory: [oldOpen, thrown],
+      lastDiscardAuto: true,
+    });
+
+    const move = detectTurnCardTransition(prev, next);
+    expect(move).not.toBeNull();
+    expect(move?.kind).toBe('DISCARD');
+    expect(move?.isSelf).toBe(true);
+    expect(move?.isAutoDiscard).toBe(true);
+    expect(move?.fromSelectors).toEqual(['#card-C_DRAWN', '#seat-self']);
+  });
 });

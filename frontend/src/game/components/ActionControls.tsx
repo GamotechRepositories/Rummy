@@ -394,12 +394,18 @@ export const ActionControls: React.FC = () => {
             <button
               id="btn-action-declare"
               type="button"
-              className="bcb-action bcb-action--primary"
+              className={`bcb-action ${isSelectedSameAsDrawnDiscard ? 'bcb-action--blocked' : 'bcb-action--primary'}`}
               onClick={handleOpenDeclare}
               disabled={selectedCardIds.length !== 1}
+              aria-disabled={selectedCardIds.length !== 1 || isSelectedSameAsDrawnDiscard}
+              title={
+                isSelectedSameAsDrawnDiscard
+                  ? 'Cannot show with the card you just picked from the open discard pile'
+                  : undefined
+              }
             >
               <Award size={18} />
-              Declare
+              {isSelectedSameAsDrawnDiscard ? 'Cannot Show' : 'Declare'}
             </button>
           )}
 
@@ -492,6 +498,7 @@ export const ActionControls: React.FC = () => {
                   totalDurationSeconds={gameStatus === 'SHOWDOWN' ? 30 : 45}
                   showBadge={false}
                   enableTickSound={true}
+                  enableDiscardVoiceReminder={discardPhase && gameStatus === 'IN_PROGRESS' && !viewerIsEliminated && !droppedOut}
                   extraTime={!!gameState.inExtraTime && gameStatus !== 'SHOWDOWN'}
                 />
               </div>

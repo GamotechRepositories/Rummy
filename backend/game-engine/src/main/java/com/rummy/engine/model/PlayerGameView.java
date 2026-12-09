@@ -79,7 +79,9 @@ public record PlayerGameView(
         Long dealElapsedMs,
         Long dealDurationMs,
         /** Server-computed: whether manual drop is allowed (false in 2-player Deals Rummy). */
-        boolean manualDropAllowed
+        boolean manualDropAllowed,
+        /** True when the most recent discard was triggered automatically on turn timeout. */
+        boolean lastDiscardAuto
 ) implements Serializable {
 
     /** Table facts the engine state does not hold: the pool rejoin window, the prize and any split offer. */
@@ -118,7 +120,8 @@ public record PlayerGameView(
                 freshlyEliminatedNames, totalDeals, viewerChipBalance, hasTakenFirstTurn, drawnCardInstanceId, isDrawnFromDiscard,
                 inferManualDropAllowed(rulesetId, totalDeals, opponents) && !hasTakenFirstTurn,
                 0, false, false, null, null, null, null, false, null, null, null,
-                inferManualDropAllowed(rulesetId, totalDeals, opponents));
+                inferManualDropAllowed(rulesetId, totalDeals, opponents),
+                false);
     }
 
     public PlayerGameView(
@@ -140,7 +143,7 @@ public record PlayerGameView(
                 standings, dealHistory, nextDealCountdown, tournamentWinnerId, dealerSeatIndex, canRejoin, rejoinScore, rejoinFee,
                 freshlyEliminatedNames, totalDeals, viewerChipBalance, hasTakenFirstTurn, drawnCardInstanceId, isDrawnFromDiscard,
                 firstDropAvailable, stakeTier, inExtraTime, topDiscardPickable, prizePool, split, showdownDeadline, closureReason,
-                hasSubmittedMeld, submittedMelds, null, null, inferManualDropAllowed(rulesetId, totalDeals, opponents));
+                hasSubmittedMeld, submittedMelds, null, null, inferManualDropAllowed(rulesetId, totalDeals, opponents), false);
     }
 
     private static boolean isRestrictedTwoPlayerDropRulesetId(String rulesetId, int totalDeals) {
@@ -665,7 +668,8 @@ public record PlayerGameView(
                 state.getSubmittedMelds(),
                 dealElapsedMs,
                 dealDurationMs,
-                manualDropAllowed
+                manualDropAllowed,
+                state.isLastDiscardAuto()
         );
     }
 }

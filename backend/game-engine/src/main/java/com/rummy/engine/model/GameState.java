@@ -33,6 +33,7 @@ public final class GameState implements Serializable {
     private int dealerSeatIndex = 0;
     private Instant dealStartedAt;
     private long dealDurationMs;
+    private boolean lastDiscardAuto;
     private final Instant createdAt;
     private Instant finishedAt;
 
@@ -165,6 +166,7 @@ public final class GameState implements Serializable {
         this.submittedMelds.clear();
         this.dealStartedAt = null;
         this.dealDurationMs = 0L;
+        this.lastDiscardAuto = false;
         this.finishedAt = null;
         this.status = GameStatus.WAITING_FOR_PLAYERS;
         rotateDealer();
@@ -380,6 +382,14 @@ public final class GameState implements Serializable {
 
     public void setDealDurationMs(long dealDurationMs) {
         this.dealDurationMs = dealDurationMs;
+    }
+
+    public boolean isLastDiscardAuto() {
+        return lastDiscardAuto;
+    }
+
+    public void setLastDiscardAuto(boolean lastDiscardAuto) {
+        this.lastDiscardAuto = lastDiscardAuto;
     }
 
     @Override
